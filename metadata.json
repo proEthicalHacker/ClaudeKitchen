@@ -1,0 +1,6 @@
+{
+  "name": "Rasoi Ghar",
+  "description": "Direct homestyle roti & sabji cloud kitchen ordering with UPI QR, Cash on Delivery, and instant WhatsApp order confirmation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
