@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Check,
+  CheckCircle2,
   Copy,
   ExternalLink,
   MessageCircle,
@@ -9,6 +10,7 @@ import {
   Plus,
   QrCode,
   ShoppingBag,
+  Smartphone,
   Trash2,
   Wallet,
   X,
@@ -44,13 +46,15 @@ interface FormErrors {
 
 interface PlacedOrderRecord {
   orderId: string;
+  items: { name: string; quantity: number; lineTotal: number }[];
+  subtotal: number;
+  deliveryFee: number;
   total: number;
   paymentMethod: PaymentMethod;
   whatsappUrl: string;
   messageText: string;
   customerName: string;
   customerPhone: string;
-  itemCount: number;
 }
 
 export function CheckoutDrawer({
@@ -72,6 +76,7 @@ export function CheckoutDrawer({
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [copiedPhonePe, setCopiedPhonePe] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<PlacedOrderRecord | null>(null);
 
@@ -165,17 +170,23 @@ export function CheckoutDrawer({
     return Object.keys(nextErrors).length === 0;
   };
 
-  const handleConfirmAndOpenWhatsApp = () => {
+  const handleConfirmDirectWhatsApp = () => {
     if (!validateAndShowErrors()) return;
     setPlacedOrder({
       orderId,
+      items: entries.map(({ item, quantity }) => ({
+        name: item.name,
+        quantity,
+        lineTotal: item.price * quantity,
+      })),
+      subtotal,
+      deliveryFee,
       total,
       paymentMethod,
       whatsappUrl,
       messageText: orderMessage,
       customerName: customer.name.trim(),
       customerPhone: customer.phone.trim(),
-      itemCount,
     });
     onClearCart();
     setOrderId(generateOrderId());
@@ -189,6 +200,17 @@ export function CheckoutDrawer({
       await navigator.clipboard.writeText(kitchen.upiId);
       setCopiedUpi(true);
       window.setTimeout(() => setCopiedUpi(false), 2000);
+    } catch {
+      // Clipboard blocked in restricted iframe
+    }
+  };
+
+  const handleCopyPhonePe = async () => {
+    if (!kitchen.phonePeNumber) return;
+    try {
+      await navigator.clipboard.writeText(kitchen.phonePeNumber);
+      setCopiedPhonePe(true);
+      window.setTimeout(() => setCopiedPhonePe(false), 2000);
     } catch {
       // Clipboard blocked in restricted iframe
     }
@@ -248,80 +270,62 @@ export function CheckoutDrawer({
         <div className="flex-1 overflow-y-auto px-6 py-6">
           {placedOrder ? (
             <div className="space-y-6">
-              <div className="rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] p-5">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#15803D] text-white">
-                    <Check className="h-5 w-5" />
+              <div className="flex flex-col items-center rounded-2xl border border-[#BBF7D0] bg-[#F0FDF4] px-6 py-7 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#15803D] text-white">
+                  <CheckCircle2 className="h-7 w-7" strokeWidth={2} />
+                </div>
+                <h3 className="mt-3.5 font-display text-xl font-semibold text-[#14532D]">
+                  Order #{placedOrder.orderId} Prepared
+                </h3>
+                <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-[#166534]">
+                  WhatsApp has opened with your complete order details. Tap <strong>Send</strong> inside WhatsApp to confirm with {kitchen.kitchenName}.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#E5E5E0] bg-white p-5">
+                <div className="mb-3 flex items-center justify-between border-b border-[#F0EFEA] pb-3 text-sm">
+                  <span className="font-semibold text-[#1A1918]">Order Summary</span>
+                  <span className="text-xs font-medium text-[#63615C] tabular-nums">
+                    #{placedOrder.orderId}
+                  </span>
+                </div>
+
+                <ul className="space-y-2 text-sm">
+                  {placedOrder.items.map((item, idx) => (
+                    <li key={`${item.name}-${idx}`} className="flex items-center justify-between gap-3">
+                      <span className="text-[#4A4844]">
+                        {item.name} × {item.quantity}
+                      </span>
+                      <span className="font-medium text-[#1A1918] tabular-nums">
+                        {formatRupees(item.lineTotal)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="mt-3.5 space-y-1.5 border-t border-[#F0EFEA] pt-3 text-sm">
+                  <div className="flex items-center justify-between text-[#63615C]">
+                    <span>Customer</span>
+                    <span className="font-medium text-[#1A1918] tabular-nums">
+                      {placedOrder.customerName} · {placedOrder.customerPhone}
+                    </span>
                   </div>
-                  <div>
-                    <p className="text-sm font-semibold text-[#14532D]">
-                      Order #{placedOrder.orderId} ready for {placedOrder.customerName}
-                    </p>
-                    <p className="mt-1 text-sm leading-relaxed text-[#166534]">
-                      WhatsApp has opened with your order details. Tap Send in WhatsApp so {kitchen.kitchenName} receives your order immediately.
-                    </p>
+                  <div className="flex items-center justify-between text-[#63615C]">
+                    <span>Payment Mode</span>
+                    <span className="font-medium text-[#1A1918]">
+                      {placedOrder.paymentMethod === 'upi'
+                        ? 'Online Payment (QR / PhonePe)'
+                        : 'Cash on Delivery'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#E5E5E0] pt-2.5 text-base font-semibold text-[#1A1918]">
+                    <span>Total Payable</span>
+                    <span className="tabular-nums">{formatRupees(placedOrder.total)}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="space-y-2 border-y border-[#E5E5E0] py-4 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[#63615C]">Order Reference</span>
-                  <span className="font-semibold text-[#1A1918] tabular-nums">
-                    {placedOrder.orderId}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#63615C]">Customer</span>
-                  <span className="font-medium text-[#1A1918] tabular-nums">
-                    {placedOrder.customerName} · {placedOrder.customerPhone}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#63615C]">Total Payable</span>
-                  <span className="font-semibold text-[#1A1918] tabular-nums">
-                    {formatRupees(placedOrder.total)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#63615C]">Payment Mode</span>
-                  <span className="font-medium text-[#1A1918]">
-                    {placedOrder.paymentMethod === 'upi'
-                      ? 'Online UPI QR'
-                      : 'Cash on Delivery'}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#63615C]">
-                    WhatsApp Message Sent to Owner
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyOrderMessage(placedOrder.messageText)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#1A1918] underline-offset-2 hover:underline"
-                  >
-                    {copiedMsg ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#15803D]" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy text
-                      </>
-                    )}
-                  </button>
-                </div>
-                <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-4 font-sans text-xs leading-relaxed text-[#1A1918]">
-                  {placedOrder.messageText}
-                </pre>
-              </div>
-
-              <div className="space-y-3 pt-2">
+              <div className="space-y-3">
                 <a
                   href={placedOrder.whatsappUrl}
                   target="_blank"
@@ -331,13 +335,34 @@ export function CheckoutDrawer({
                   <MessageCircle className="h-4 w-4" />
                   Open WhatsApp Again
                 </a>
-                <button
-                  type="button"
-                  onClick={handleStartFreshOrder}
-                  className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg border border-[#E5E5E0] bg-white px-5 py-2.5 text-sm font-medium text-[#1A1918] transition-colors hover:bg-[#F7F7F5] whitespace-nowrap"
-                >
-                  Back to Menu
-                </button>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyOrderMessage(placedOrder.messageText)}
+                    className="flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-white px-4 py-2.5 text-sm font-medium text-[#1A1918] hover:bg-[#F7F7F5] whitespace-nowrap"
+                  >
+                    {copiedMsg ? (
+                      <>
+                        <Check className="h-4 w-4 text-[#15803D]" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        Copy Details
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleStartFreshOrder}
+                    className="flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[#E5E5E0] bg-white px-4 py-2.5 text-sm font-medium text-[#1A1918] hover:bg-[#F7F7F5] whitespace-nowrap"
+                  >
+                    Back to Menu
+                  </button>
+                </div>
               </div>
             </div>
           ) : entries.length === 0 ? (
@@ -521,10 +546,10 @@ export function CheckoutDrawer({
                   >
                     <QrCode className="mb-2 h-4 w-4 text-[#1A1918]" />
                     <span className="text-sm font-semibold text-[#1A1918] whitespace-nowrap">
-                      Online UPI QR
+                      Online Payment
                     </span>
                     <span className="mt-0.5 text-xs text-[#63615C]">
-                      GPay, PhonePe, Paytm
+                      QR Code, PhonePe, UPI
                     </span>
                   </button>
 
@@ -550,73 +575,127 @@ export function CheckoutDrawer({
                 </div>
 
                 {paymentMethod === 'upi' ? (
-                  <div className="rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-5">
-                    <div className="flex flex-col items-center text-center sm:flex-row sm:items-start sm:text-left sm:gap-5">
-                      <div className="shrink-0 rounded-lg border border-[#E5E5E0] bg-white p-2.5">
-                        <QRCodeSVG
-                          value={upiUri}
-                          size={140}
-                          level="M"
-                          bgColor="#FFFFFF"
-                          fgColor="#1A1918"
-                        />
-                      </div>
-
-                      <div className="mt-4 flex-1 sm:mt-0">
-                        <p className="text-sm font-semibold text-[#1A1918] tabular-nums">
-                          Scan &amp; Pay {formatRupees(total)}
-                        </p>
-                        <p className="mt-1 text-xs leading-relaxed text-[#63615C]">
-                          Scan with any UPI app. Amount and Order ID ({orderId}) are pre-filled automatically.
-                        </p>
-
-                        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                          <span className="text-xs font-medium text-[#1A1918]">
-                            UPI ID: {kitchen.upiId}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleCopyUpi}
-                            className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[#B93815] hover:underline"
-                          >
-                            {copiedUpi ? (
-                              <>
-                                <Check className="h-3 w-3" />
-                                Copied
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" />
-                                Copy
-                              </>
-                            )}
-                          </button>
+                  <div className="space-y-4 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-5">
+                    {/* QR Scanner Section (Custom Uploaded QR or Dynamic UPI QR) */}
+                    {(kitchen.customQrDataUrl || kitchen.upiId) && (
+                      <div className="flex flex-col items-center text-center sm:flex-row sm:items-start sm:gap-5 sm:text-left">
+                        <div className="shrink-0 overflow-hidden rounded-lg border border-[#E5E5E0] bg-white p-2.5">
+                          {kitchen.customQrDataUrl ? (
+                            <img
+                              src={kitchen.customQrDataUrl}
+                              alt={`${kitchen.kitchenName} Payment QR Code`}
+                              className="h-40 w-40 object-contain"
+                            />
+                          ) : (
+                            <QRCodeSVG
+                              value={upiUri}
+                              size={152}
+                              level="M"
+                              bgColor="#FFFFFF"
+                              fgColor="#1A1918"
+                            />
+                          )}
                         </div>
 
-                        <a
-                          href={upiUri}
-                          className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A1918] underline underline-offset-4 hover:text-[#B93815]"
-                        >
-                          Open UPI App on Phone
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      </div>
-                    </div>
+                        <div className="mt-4 flex-1 sm:mt-0">
+                          <p className="text-sm font-semibold text-[#1A1918] tabular-nums">
+                            Scan &amp; Pay {formatRupees(total)}
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-[#63615C]">
+                            {kitchen.customQrDataUrl
+                              ? `Scan this QR with PhonePe, GPay, or Paytm and pay ${formatRupees(total)} (Order ${orderId}).`
+                              : `Scan with any UPI app. Amount and Order ID (${orderId}) are pre-filled automatically.`}
+                          </p>
 
-                    <div className="mt-4 space-y-3 border-t border-[#E5E5E0] pt-4">
+                          {kitchen.upiId && (
+                            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                              <span className="text-xs font-medium text-[#1A1918]">
+                                UPI ID: {kitchen.upiId}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleCopyUpi}
+                                className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[#B93815] hover:underline"
+                              >
+                                {copiedUpi ? (
+                                  <>
+                                    <Check className="h-3 w-3" />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3 w-3" />
+                                    Copy
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+
+                          {kitchen.upiId && kitchen.upiId.includes('@') && (
+                            <a
+                              href={upiUri}
+                              className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A1918] underline underline-offset-4 hover:text-[#B93815]"
+                            >
+                              Open UPI App on Phone
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Direct PhonePe Number Option */}
+                    {kitchen.phonePeNumber && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E5E5E0] bg-white px-3.5 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#5F259F] text-white">
+                            <Smartphone className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <p className="text-[11px] font-medium uppercase tracking-wide text-[#63615C]">
+                              Pay via PhonePe Number
+                            </p>
+                            <p className="text-sm font-semibold text-[#1A1918] tabular-nums">
+                              {kitchen.phonePeNumber}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleCopyPhonePe}
+                          className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border border-[#E5E5E0] bg-[#F7F7F5] px-3 py-1.5 text-xs font-semibold text-[#1A1918] transition-colors hover:border-[#5F259F] hover:text-[#5F259F] whitespace-nowrap"
+                        >
+                          {copiedPhonePe ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              Copy Number
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="space-y-3 border-t border-[#E5E5E0] pt-4">
                       <div>
                         <label
                           htmlFor="upi-ref"
                           className="mb-1 block text-xs font-medium text-[#4A4844]"
                         >
-                          UPI Transaction / UTR Reference (Optional)
+                          PhonePe / UPI Transaction UTR Reference (Optional)
                         </label>
                         <input
                           id="upi-ref"
                           type="text"
                           value={upiRef}
                           onChange={(e) => setUpiRef(e.target.value)}
-                          placeholder="e.g. 432918273645 (or share screenshot on WhatsApp)"
+                          placeholder="e.g. 432918273645"
                           className="w-full rounded-lg border border-[#D8D6CE] bg-white px-3 py-2 text-xs text-[#1A1918] tabular-nums placeholder:text-[#9A968E] focus:border-[#1A1918] focus:outline-none"
                         />
                       </div>
@@ -628,7 +707,7 @@ export function CheckoutDrawer({
                           onChange={(e) => setUpiPaidConfirmed(e.target.checked)}
                           className="h-4 w-4 rounded border-[#D8D6CE] accent-[#15803D]"
                         />
-                        <span>I have completed the {formatRupees(total)} UPI payment</span>
+                        <span>I have completed the {formatRupees(total)} online payment</span>
                       </label>
                     </div>
                   </div>
@@ -642,19 +721,15 @@ export function CheckoutDrawer({
           )}
         </div>
 
-        {/* Sticky Checkout Footer */}
+        {/* Sticky Checkout Footer — Direct WhatsApp Redirect */}
         {!placedOrder && entries.length > 0 && (
           <div className="border-t border-[#E5E5E0] bg-white px-6 py-4">
-            <p className="mb-2.5 text-xs text-[#63615C]">
-              Order sends directly to {kitchen.kitchenName} on WhatsApp (+{sanitizePhoneDigits(kitchen.whatsappNumber)})
-            </p>
-
             {isFormValid ? (
               <a
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handleConfirmAndOpenWhatsApp}
+                onClick={handleConfirmDirectWhatsApp}
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#166534] whitespace-nowrap"
               >
                 <MessageCircle className="h-4 w-4" />

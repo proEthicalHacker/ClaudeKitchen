@@ -2,17 +2,22 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Check,
+  ExternalLink,
   Eye,
   EyeOff,
   ImagePlus,
   KeyRound,
   Lock,
   LogOut,
+  MessageCircle,
   Pencil,
   Plus,
+  QrCode,
   RotateCcw,
+  Smartphone,
   Store,
   Trash2,
+  Upload,
   UtensilsCrossed,
   Wallet,
   X,
@@ -31,7 +36,12 @@ import {
   type SocialLink,
   type SocialPlatform,
 } from '../data/menu';
-import { buildUpiUri, formatRupees, sanitizePhoneDigits } from '../utils/whatsapp';
+import {
+  buildUpiUri,
+  buildWhatsAppUrl,
+  formatRupees,
+  sanitizePhoneDigits,
+} from '../utils/whatsapp';
 import { SocialIcon } from './SocialIcon';
 
 interface AdminPanelModalProps {
@@ -45,7 +55,7 @@ interface AdminPanelModalProps {
   onSaveCredentials: (next: AdminCredentials) => void;
 }
 
-type AdminTab = 'menu' | 'brand' | 'payments' | 'account';
+type AdminTab = 'payments' | 'menu' | 'brand' | 'account';
 type DishCategory = Exclude<MenuCategory, 'all'>;
 
 interface DishDraft {
@@ -95,6 +105,54 @@ function readFileAsDataUrl(file: File, maxBytes = 1_500_000): Promise<string> {
   });
 }
 
+function readQrImageAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Please select a valid QR image file (PNG, JPG, or WebP).'));
+      return;
+    }
+    if (file.size > 6_000_000) {
+      reject(new Error('QR image is too large. Please pick an image under 6 MB.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        reject(new Error('Could not read QR image.'));
+        return;
+      }
+      const rawDataUrl = reader.result;
+      if (file.size <= 300_000) {
+        resolve(rawDataUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 680;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
+      };
+      img.onerror = () => resolve(rawDataUrl);
+      img.src = rawDataUrl;
+    };
+    reader.onerror = () => reject(new Error('Could not read QR image.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function AdminPanelModal({
   isOpen,
   onClose,
@@ -106,7 +164,7 @@ export function AdminPanelModal({
   onSaveCredentials,
 }: AdminPanelModalProps) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [activeTab, setActiveTab] = useState<AdminTab>('menu');
+  const [activeTab, setActiveTab] = useState<AdminTab>('payments');
 
   // Login form state
   const [loginUser, setLoginUser] = useState('');
@@ -138,6 +196,7 @@ export function AdminPanelModal({
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const dishImageInputRef = useRef<HTMLInputElement>(null);
+  const customQrInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -172,10 +231,7 @@ export function AdminPanelModal({
 
   const handleLogin = (e: FormEvent) => {
     e.preventDefault();
-    if (
-      loginUser.trim() === credentials.username &&
-      loginPass === credentials.password
-    ) {
+    if (loginUser.trim() === credentials.username && loginPass === credentials.password) {
       setIsAuthenticated(true);
       setLoginError(null);
       setLoginPass('');
@@ -189,10 +245,10 @@ export function AdminPanelModal({
     setLoginUser('');
     setLoginPass('');
     setIsEditingDish(false);
-    setActiveTab('menu');
+    setActiveTab('payments');
   };
 
-  // --- Brand Handlers ---
+  // --- Brand & Socials Handlers ---
   const handleLogoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -267,36 +323,70 @@ export function AdminPanelModal({
     window.setTimeout(() => setBrandMessage(null), 3000);
   };
 
-  // --- WhatsApp & Payment Handlers ---
+  // --- Direct WhatsApp Number, Custom QR & PhonePe Settings Handler ---
+  const handleCustomQrUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPaymentError(null);
+    try {
+      const dataUrl = await readQrImageAsDataUrl(file);
+      setConfigDraft((prev) => ({ ...prev, customQrDataUrl: dataUrl }));
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : 'QR image upload failed.');
+    } finally {
+      if (customQrInputRef.current) customQrInputRef.current.value = '';
+    }
+  };
+
   const handleSavePayments = (e: FormEvent) => {
     e.preventDefault();
     setPaymentError(null);
-    const cleanPhone = sanitizePhoneDigits(configDraft.whatsappNumber);
-    if (cleanPhone.length < 10) {
-      setPaymentError('Enter a valid WhatsApp number with country code (e.g. 919876543210).');
+    setPaymentMessage(null);
+
+    const cleanDigits = sanitizePhoneDigits(configDraft.whatsappNumber);
+    if (cleanDigits.length < 10 || cleanDigits.length > 15) {
+      setPaymentError('Enter a valid WhatsApp number (e.g. 919602168264 or 10-digit mobile).');
       return;
     }
-    if (!configDraft.upiId.trim() || !configDraft.upiId.includes('@')) {
-      setPaymentError('Enter a valid UPI ID containing "@" (e.g. mykitchen@okaxis).');
+
+    const trimmedUpi = configDraft.upiId.trim();
+    if (trimmedUpi && !trimmedUpi.includes('@')) {
+      setPaymentError('Enter a valid UPI ID containing "@" (e.g. mykitchen@okaxis) or leave it blank if using Custom QR / PhonePe.');
       return;
     }
+
+    const cleanPhonePe = sanitizePhoneDigits(configDraft.phonePeNumber);
+    if (configDraft.phonePeNumber.trim() && (cleanPhonePe.length < 10 || cleanPhonePe.length > 12)) {
+      setPaymentError('Enter a valid 10-digit PhonePe mobile number (or leave it blank to hide).');
+      return;
+    }
+
+    const formattedWhatsApp = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+    const formattedPhonePe =
+      cleanPhonePe.length === 12 && cleanPhonePe.startsWith('91')
+        ? cleanPhonePe.slice(2)
+        : cleanPhonePe;
 
     const nextConfig: KitchenConfig = {
       ...config,
       ...configDraft,
-      whatsappNumber: cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone,
-      upiId: configDraft.upiId.trim(),
+      whatsappNumber: formattedWhatsApp,
+      upiId: trimmedUpi,
       upiPayeeName:
         configDraft.upiPayeeName.trim() ||
         configDraft.kitchenName.trim() ||
         DEFAULT_KITCHEN_CONFIG.upiPayeeName,
+      phonePeNumber: formattedPhonePe,
+      customQrDataUrl: configDraft.customQrDataUrl || '',
       deliveryFee: Math.max(0, Number(configDraft.deliveryFee) || 0),
       freeDeliveryAbove: Math.max(0, Number(configDraft.freeDeliveryAbove) || 0),
     };
     onSaveConfig(nextConfig);
     setConfigDraft(nextConfig);
-    setPaymentMessage('WhatsApp number, UPI QR, and delivery settings saved.');
-    window.setTimeout(() => setPaymentMessage(null), 3000);
+    setPaymentMessage(
+      `Saved! Orders redirect to WhatsApp +${formattedWhatsApp} and Online Payment settings are live.`,
+    );
+    window.setTimeout(() => setPaymentMessage(null), 4000);
   };
 
   // --- Menu Item Handlers ---
@@ -372,7 +462,9 @@ export function AdminPanelModal({
     onSaveMenuItems(nextList);
     setIsEditingDish(false);
     setDishDraft(EMPTY_DISH_DRAFT);
-    setMenuNotice(dishDraft.id ? `Updated "${nextItem.name}".` : `Added "${nextItem.name}" to menu.`);
+    setMenuNotice(
+      dishDraft.id ? `Updated "${nextItem.name}".` : `Added "${nextItem.name}" to menu.`,
+    );
     window.setTimeout(() => setMenuNotice(null), 3000);
   };
 
@@ -441,6 +533,14 @@ export function AdminPanelModal({
     orderId: 'TEST',
   });
 
+  const cleanDraftDigits = sanitizePhoneDigits(configDraft.whatsappNumber);
+  const previewWhatsAppNumber =
+    cleanDraftDigits.length === 10 ? `91${cleanDraftDigits}` : cleanDraftDigits;
+  const testWhatsAppLink = buildWhatsAppUrl(
+    previewWhatsAppNumber || DEFAULT_KITCHEN_CONFIG.whatsappNumber,
+    `*Test Order — ${configDraft.kitchenName || config.kitchenName}*\nWhatsApp order redirect is working properly!`,
+  );
+
   // --- Render Login Screen ---
   if (!isAuthenticated) {
     return (
@@ -464,7 +564,7 @@ export function AdminPanelModal({
                   Owner Admin Panel
                 </h2>
                 <p className="text-xs text-[#63615C]">
-                  Manage menu, prices, logo, WhatsApp &amp; UPI
+                  Manage WhatsApp number, menu, prices &amp; logo
                 </p>
               </div>
             </div>
@@ -558,9 +658,9 @@ export function AdminPanelModal({
 
   // --- Render Authenticated Admin Dashboard ---
   const tabs: { id: AdminTab; label: string; icon: typeof UtensilsCrossed }[] = [
+    { id: 'payments', label: 'WhatsApp & UPI', icon: Wallet },
     { id: 'menu', label: 'Menu & Prices', icon: UtensilsCrossed },
     { id: 'brand', label: 'Brand & Logo', icon: Store },
-    { id: 'payments', label: 'WhatsApp & UPI', icon: Wallet },
     { id: 'account', label: 'Login Credentials', icon: KeyRound },
   ];
 
@@ -638,7 +738,290 @@ export function AdminPanelModal({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-6">
-          {/* TAB 1: MENU & PRICES */}
+          {/* TAB 1: DIRECT WHATSAPP NUMBER & UPI PAYMENTS */}
+          {activeTab === 'payments' && (
+            <form onSubmit={handleSavePayments} className="max-w-2xl space-y-6">
+              <div>
+                <h3 className="text-base font-semibold text-[#1A1918]">
+                  Direct WhatsApp Order Number &amp; UPI QR
+                </h3>
+                <p className="text-xs text-[#63615C]">
+                  When a customer clicks Place Order, WhatsApp opens directly to the number set below with all order details pre-filled.
+                </p>
+              </div>
+
+              {/* Custom WhatsApp Number Box */}
+              <div className="space-y-4 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#15803D] text-white">
+                    <MessageCircle className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[#1A1918]">
+                      Order Receiving WhatsApp Number
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#63615C]">
+                      Active number:{' '}
+                      <strong className="text-[#1A1918] tabular-nums">
+                        +{sanitizePhoneDigits(config.whatsappNumber)}
+                      </strong>{' '}
+                      · Direct WhatsApp redirect (no API needed)
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-custom-whatsapp"
+                    className="mb-1 block text-xs font-medium text-[#4A4844]"
+                  >
+                    Owner WhatsApp Number (with country code, e.g. 919602168264) *
+                  </label>
+                  <div className="flex flex-col gap-2.5 sm:flex-row">
+                    <input
+                      id="admin-custom-whatsapp"
+                      type="tel"
+                      inputMode="numeric"
+                      value={configDraft.whatsappNumber}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, whatsappNumber: e.target.value })
+                      }
+                      placeholder="919602168264"
+                      className="flex-1 rounded-lg border border-[#D8D6CE] bg-white px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
+                    />
+                    <a
+                      href={testWhatsAppLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#15803D] bg-white px-4 py-2 text-xs font-semibold text-[#15803D] transition-colors hover:bg-[#15803D] hover:text-white whitespace-nowrap"
+                    >
+                      Test on WhatsApp
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[#63615C] tabular-nums">
+                    Redirect link:{' '}
+                    <strong className="text-[#1A1918]">
+                      wa.me/{previewWhatsAppNumber || '—'}
+                    </strong>
+                  </p>
+                </div>
+              </div>
+
+              {/* Custom QR Upload & PhonePe Number Box */}
+              <div className="space-y-5 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#1A1918] text-white">
+                    <QrCode className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[#1A1918]">
+                      Online Payment — Custom QR Code &amp; PhonePe Number
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#63615C]">
+                      Upload your own PhonePe / GPay / Paytm / BharatPe QR photo and add your PhonePe number for customers at checkout.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Custom QR Upload Area */}
+                <div className="flex flex-col gap-4 rounded-xl border border-[#E5E5E0] bg-white p-4 sm:flex-row sm:items-center">
+                  <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E5E5E0] bg-[#FAF9F6] p-1.5">
+                    {configDraft.customQrDataUrl ? (
+                      <img
+                        src={configDraft.customQrDataUrl}
+                        alt="Uploaded Custom Payment QR"
+                        className="h-full w-full object-contain"
+                      />
+                    ) : configDraft.upiId.includes('@') ? (
+                      <QRCodeSVG
+                        value={previewUpiUri}
+                        size={96}
+                        level="M"
+                        bgColor="#FFFFFF"
+                        fgColor="#1A1918"
+                      />
+                    ) : (
+                      <QrCode className="h-10 w-10 text-[#C5C3BA]" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2.5">
+                    <div>
+                      <p className="text-xs font-semibold text-[#1A1918]">
+                        {configDraft.customQrDataUrl
+                          ? 'Custom QR Code Active'
+                          : 'Auto-Generated UPI QR Active'}
+                      </p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-[#63615C]">
+                        {configDraft.customQrDataUrl
+                          ? 'Customers will see your uploaded QR image in Online Payment. Remove it anytime to switch back to auto-generated UPI QR.'
+                          : 'Upload your PhonePe / GPay / Paytm scanner image (PNG, JPG, WebP) so customers can scan your exact QR directly.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => customQrInputRef.current?.click()}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#1A1918] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#B93815] whitespace-nowrap"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        {configDraft.customQrDataUrl ? 'Change QR Image' : 'Upload Custom QR'}
+                      </button>
+
+                      {configDraft.customQrDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfigDraft((prev) => ({ ...prev, customQrDataUrl: '' }))
+                          }
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-xs font-medium text-[#B93815] hover:border-[#B93815] whitespace-nowrap"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove QR
+                        </button>
+                      )}
+
+                      <input
+                        ref={customQrInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleCustomQrUpload}
+                        className="hidden"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* PhonePe Number Input */}
+                <div>
+                  <label
+                    htmlFor="pay-phonepe-number"
+                    className="mb-1 flex items-center gap-1.5 text-xs font-medium text-[#4A4844]"
+                  >
+                    <Smartphone className="h-3.5 w-3.5 text-[#5F259F]" />
+                    PhonePe Number (10-digit mobile number for direct transfer)
+                  </label>
+                  <input
+                    id="pay-phonepe-number"
+                    type="tel"
+                    inputMode="numeric"
+                    value={configDraft.phonePeNumber}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, phonePeNumber: e.target.value })
+                    }
+                    placeholder="9602168264"
+                    className="w-full rounded-lg border border-[#D8D6CE] bg-white px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
+                  />
+                  <p className="mt-1 text-xs text-[#63615C]">
+                    Shown in Online Payment with a 1-tap Copy Number button. Leave empty to hide.
+                  </p>
+                </div>
+              </div>
+
+              {/* UPI ID & Delivery Settings */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="pay-upi-id"
+                    className="mb-1 block text-xs font-medium text-[#4A4844]"
+                  >
+                    UPI ID (Optional if Custom QR is uploaded)
+                  </label>
+                  <input
+                    id="pay-upi-id"
+                    type="text"
+                    value={configDraft.upiId}
+                    onChange={(e) => setConfigDraft({ ...configDraft, upiId: e.target.value })}
+                    placeholder="yourkitchen@ybl"
+                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#1A1918] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pay-upi-name"
+                    className="mb-1 block text-xs font-medium text-[#4A4844]"
+                  >
+                    Account / Payee Name
+                  </label>
+                  <input
+                    id="pay-upi-name"
+                    type="text"
+                    value={configDraft.upiPayeeName}
+                    onChange={(e) =>
+                      setConfigDraft({ ...configDraft, upiPayeeName: e.target.value })
+                    }
+                    placeholder="Rasoi Ghar Kitchen"
+                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#1A1918] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="pay-delivery-fee"
+                    className="mb-1 block text-xs font-medium text-[#4A4844]"
+                  >
+                    Delivery Fee (₹)
+                  </label>
+                  <input
+                    id="pay-delivery-fee"
+                    type="number"
+                    min={0}
+                    value={configDraft.deliveryFee}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        deliveryFee: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-free-above"
+                    className="mb-1 block text-xs font-medium text-[#4A4844]"
+                  >
+                    Free Delivery Above (₹)
+                  </label>
+                  <input
+                    id="pay-free-above"
+                    type="number"
+                    min={0}
+                    value={configDraft.freeDeliveryAbove}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        freeDeliveryAbove: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {paymentError && (
+                <p className="text-xs font-medium text-[#B93815]">{paymentError}</p>
+              )}
+              {paymentMessage && (
+                <p className="text-xs font-medium text-[#15803D]">{paymentMessage}</p>
+              )}
+
+              <button
+                type="submit"
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[#1A1918] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#B93815] whitespace-nowrap"
+              >
+                <Check className="h-4 w-4" />
+                Save WhatsApp &amp; Payment Settings
+              </button>
+            </form>
+          )}
+
+          {/* TAB 2: MENU & PRICES */}
           {activeTab === 'menu' && (
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -994,15 +1377,15 @@ export function AdminPanelModal({
             </div>
           )}
 
-          {/* TAB 2: BRAND & LOGO */}
+          {/* TAB 3: BRAND, LOGO & SOCIAL LINKS */}
           {activeTab === 'brand' && (
             <form onSubmit={handleSaveBrand} className="max-w-2xl space-y-5">
               <div>
                 <h3 className="text-base font-semibold text-[#1A1918]">
-                  Storefront Branding &amp; Logo
+                  Storefront Branding, Logo &amp; Social Icons
                 </h3>
                 <p className="text-xs text-[#63615C]">
-                  Customize your cloud kitchen name, logo, homepage headline, and service timings.
+                  Customize your cloud kitchen name, logo, homepage headline, timings, and footer social links.
                 </p>
               </div>
 
@@ -1285,163 +1668,6 @@ export function AdminPanelModal({
             </form>
           )}
 
-          {/* TAB 3: WHATSAPP & UPI PAYMENTS */}
-          {activeTab === 'payments' && (
-            <form onSubmit={handleSavePayments} className="max-w-2xl space-y-5">
-              <div>
-                <h3 className="text-base font-semibold text-[#1A1918]">
-                  WhatsApp Order Receiving &amp; UPI QR
-                </h3>
-                <p className="text-xs text-[#63615C]">
-                  Every customer order is formatted and sent straight to this WhatsApp number.
-                </p>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="pay-whatsapp"
-                  className="mb-1 block text-xs font-medium text-[#4A4844]"
-                >
-                  Owner WhatsApp Number (with country code, e.g. 919876543210)
-                </label>
-                <input
-                  id="pay-whatsapp"
-                  type="tel"
-                  inputMode="numeric"
-                  value={configDraft.whatsappNumber}
-                  onChange={(e) =>
-                    setConfigDraft({ ...configDraft, whatsappNumber: e.target.value })
-                  }
-                  placeholder="919876543210"
-                  className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
-                />
-                <p className="mt-1 text-xs text-[#63615C] tabular-nums">
-                  Orders open chat at: wa.me/
-                  {sanitizePhoneDigits(configDraft.whatsappNumber).length === 10
-                    ? `91${sanitizePhoneDigits(configDraft.whatsappNumber)}`
-                    : sanitizePhoneDigits(configDraft.whatsappNumber) || '—'}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="pay-upi-id"
-                    className="mb-1 block text-xs font-medium text-[#4A4844]"
-                  >
-                    UPI ID (for Dynamic QR Code)
-                  </label>
-                  <input
-                    id="pay-upi-id"
-                    type="text"
-                    value={configDraft.upiId}
-                    onChange={(e) => setConfigDraft({ ...configDraft, upiId: e.target.value })}
-                    placeholder="yourkitchen@okaxis"
-                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#1A1918] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="pay-upi-name"
-                    className="mb-1 block text-xs font-medium text-[#4A4844]"
-                  >
-                    UPI Payee Name
-                  </label>
-                  <input
-                    id="pay-upi-name"
-                    type="text"
-                    value={configDraft.upiPayeeName}
-                    onChange={(e) =>
-                      setConfigDraft({ ...configDraft, upiPayeeName: e.target.value })
-                    }
-                    placeholder="Rasoi Ghar Kitchen"
-                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#1A1918] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label
-                    htmlFor="pay-delivery-fee"
-                    className="mb-1 block text-xs font-medium text-[#4A4844]"
-                  >
-                    Delivery Fee (₹)
-                  </label>
-                  <input
-                    id="pay-delivery-fee"
-                    type="number"
-                    min={0}
-                    value={configDraft.deliveryFee}
-                    onChange={(e) =>
-                      setConfigDraft({
-                        ...configDraft,
-                        deliveryFee: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="pay-free-above"
-                    className="mb-1 block text-xs font-medium text-[#4A4844]"
-                  >
-                    Free Delivery Above (₹)
-                  </label>
-                  <input
-                    id="pay-free-above"
-                    type="number"
-                    min={0}
-                    value={configDraft.freeDeliveryAbove}
-                    onChange={(e) =>
-                      setConfigDraft({
-                        ...configDraft,
-                        freeDeliveryAbove: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Live UPI QR Test Preview */}
-              <div className="flex items-center gap-5 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-4">
-                <div className="shrink-0 rounded-lg border border-[#E5E5E0] bg-white p-2">
-                  <QRCodeSVG
-                    value={previewUpiUri}
-                    size={96}
-                    level="M"
-                    bgColor="#FFFFFF"
-                    fgColor="#1A1918"
-                  />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[#1A1918]">Live UPI QR Preview</p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#63615C]">
-                    Customers automatically get this QR pre-filled with their exact order total. Scan now to verify your UPI ID ({configDraft.upiId || '—'}).
-                  </p>
-                </div>
-              </div>
-
-              {paymentError && (
-                <p className="text-xs font-medium text-[#B93815]">{paymentError}</p>
-              )}
-              {paymentMessage && (
-                <p className="text-xs font-medium text-[#15803D]">{paymentMessage}</p>
-              )}
-
-              <button
-                type="submit"
-                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg bg-[#1A1918] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#B93815] whitespace-nowrap"
-              >
-                <Check className="h-4 w-4" />
-                Save WhatsApp &amp; UPI Settings
-              </button>
-            </form>
-          )}
-
           {/* TAB 4: ADMIN USERNAME & PASSWORD */}
           {activeTab === 'account' && (
             <form onSubmit={handleSaveCredentials} className="max-w-md space-y-4">
@@ -1450,7 +1676,7 @@ export function AdminPanelModal({
                   Change Admin Username &amp; Password
                 </h3>
                 <p className="text-xs text-[#63615C]">
-                  Update your login credentials anytime. Default was Demo / Demo123.
+                  Update your login credentials anytime. Default login starts as Demo / Demo123.
                 </p>
               </div>
 

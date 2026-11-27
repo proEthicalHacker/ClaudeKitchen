@@ -77,8 +77,8 @@ export function buildWhatsAppOrderMessage(payload: OrderSummaryPayload): string 
 
   if (payload.paymentMethod === 'upi') {
     const statusLabel = payload.upiPaidConfirmed
-      ? 'Paid via UPI QR'
-      : 'Online UPI QR (Will share screenshot)';
+      ? 'Paid Online (QR / PhonePe / UPI)'
+      : 'Online Payment — QR / PhonePe (Will share screenshot)';
     lines.push(`*Payment:* ${statusLabel}`);
     if (payload.upiRef.trim()) {
       lines.push(`UTR / Ref No: ${payload.upiRef.trim()}`);

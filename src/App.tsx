@@ -14,7 +14,7 @@ import {
   type MenuCategory,
   type MenuItem,
 } from './data/menu';
-import { formatRupees, sanitizePhoneDigits, type CartEntry } from './utils/whatsapp';
+import { formatRupees, type CartEntry } from './utils/whatsapp';
 import { DishImage } from './components/DishImage';
 import { MenuCard } from './components/MenuCard';
 import { CheckoutDrawer } from './components/CheckoutDrawer';
@@ -307,9 +307,9 @@ export default function App() {
               </p>
             </div>
             <div>
-              <p className="text-sm font-semibold text-[#1A1918]">Instant WhatsApp</p>
+              <p className="text-sm font-semibold text-[#1A1918]">Instant Confirmation</p>
               <p className="mt-1 text-xs leading-relaxed text-[#63615C]">
-                Just enter your name &amp; phone — confirm directly on WhatsApp.
+                Just enter your name &amp; phone — your order reaches our kitchen immediately.
               </p>
             </div>
           </div>
@@ -463,10 +463,10 @@ export default function App() {
               <div className="rounded-xl border border-[#E5E5E0] bg-white p-6">
                 <p className="text-xs font-semibold text-[#B93815] tabular-nums">03.</p>
                 <h3 className="mt-2 text-base font-semibold text-[#1A1918]">
-                  Order arrives on WhatsApp
+                  Direct WhatsApp order
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#63615C]">
-                  Tapping Place Order sends every ordered item, total amount, payment mode, and customer contact straight to owner WhatsApp.
+                  Tap Place Order to jump straight to our WhatsApp with all items, total price, and payment mode pre-filled.
                 </p>
               </div>
             </div>
@@ -481,8 +481,8 @@ export default function App() {
             <p className="font-display text-lg font-semibold text-[#1A1918]">
               {kitchenConfig.kitchenName}
             </p>
-            <p className="mt-1 text-xs text-[#63615C] tabular-nums">
-              {kitchenConfig.openHours} · WhatsApp +{sanitizePhoneDigits(kitchenConfig.whatsappNumber)} · UPI {kitchenConfig.upiId}
+            <p className="mt-1 text-xs text-[#63615C]">
+              {kitchenConfig.openHours} · {kitchenConfig.serviceArea}
             </p>
           </div>
 

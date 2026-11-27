@@ -37,6 +37,8 @@ export interface KitchenConfig {
   whatsappNumber: string;
   upiId: string;
   upiPayeeName: string;
+  phonePeNumber: string;
+  customQrDataUrl: string;
   deliveryFee: number;
   freeDeliveryAbove: number;
   openHours: string;
@@ -60,10 +62,12 @@ export const DEFAULT_KITCHEN_CONFIG: KitchenConfig = {
   heroTagline: 'Direct Cloud Kitchen · Pure Vegetarian',
   heroTitle: 'Fresh tawa roti & homestyle sabji, ordered direct.',
   heroSubtitle:
-    'Skip third-party commission markups. Choose your freshly cooked daily meal, pay via UPI QR or Cash on Delivery, and send your order straight to our kitchen on WhatsApp.',
-  whatsappNumber: '919876543210',
+    'Skip third-party commission markups. Choose your freshly cooked daily meal, pay via UPI QR or Cash on Delivery, and confirm your order directly on WhatsApp.',
+  whatsappNumber: '919602168264',
   upiId: 'rasoighar@upi',
   upiPayeeName: 'Rasoi Ghar Kitchen',
+  phonePeNumber: '9602168264',
+  customQrDataUrl: '',
   deliveryFee: 25,
   freeDeliveryAbove: 299,
   openHours: '11:00 AM – 10:30 PM',
@@ -284,9 +288,20 @@ export function loadKitchenConfig(): KitchenConfig {
     const raw = window.localStorage.getItem(CONFIG_STORAGE_KEY);
     if (!raw) return DEFAULT_KITCHEN_CONFIG;
     const parsed = JSON.parse(raw) as Partial<KitchenConfig>;
+    const normalizedPhone =
+      !parsed.whatsappNumber || parsed.whatsappNumber === '919876543210'
+        ? DEFAULT_KITCHEN_CONFIG.whatsappNumber
+        : parsed.whatsappNumber;
     return {
       ...DEFAULT_KITCHEN_CONFIG,
       ...parsed,
+      whatsappNumber: normalizedPhone,
+      phonePeNumber:
+        typeof parsed.phonePeNumber === 'string'
+          ? parsed.phonePeNumber
+          : DEFAULT_KITCHEN_CONFIG.phonePeNumber,
+      customQrDataUrl:
+        typeof parsed.customQrDataUrl === 'string' ? parsed.customQrDataUrl : '',
       deliveryFee:
         typeof parsed.deliveryFee === 'number' && !Number.isNaN(parsed.deliveryFee)
           ? Math.max(0, parsed.deliveryFee)
