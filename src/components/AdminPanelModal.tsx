@@ -24,7 +24,6 @@ import {
 } from 'lucide-react';
 import {
   CATEGORY_LABELS,
-  DEFAULT_ADMIN_CREDENTIALS,
   DEFAULT_KITCHEN_CONFIG,
   IMAGES,
   MENU_ITEMS,
@@ -224,10 +223,6 @@ export function AdminPanelModal({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
-
-  const isUsingDefaultCredentials =
-    credentials.username === DEFAULT_ADMIN_CREDENTIALS.username &&
-    credentials.password === DEFAULT_ADMIN_CREDENTIALS.password;
 
   const handleLogin = (e: FormEvent) => {
     e.preventDefault();
@@ -644,12 +639,9 @@ export function AdminPanelModal({
               Sign In to Admin Panel
             </button>
 
-            {isUsingDefaultCredentials && (
-              <div className="rounded-lg border border-[#E5E5E0] bg-[#F7F7F5] px-4 py-3 text-xs text-[#63615C]">
-                Default login: Username <strong className="text-[#1A1918]">Demo</strong> · Password{' '}
-                <strong className="text-[#1A1918]">Demo123</strong>. You can change both after signing in.
-              </div>
-            )}
+            <p className="text-center text-xs text-[#63615C]">
+              Authorized kitchen owner access only.
+            </p>
           </form>
         </div>
       </div>
@@ -1676,7 +1668,7 @@ export function AdminPanelModal({
                   Change Admin Username &amp; Password
                 </h3>
                 <p className="text-xs text-[#63615C]">
-                  Update your login credentials anytime. Default login starts as Demo / Demo123.
+                  Update your admin username and password anytime to keep your store panel private.
                 </p>
               </div>
 
