@@ -76,15 +76,17 @@ export function buildWhatsAppOrderMessage(payload: OrderSummaryPayload): string 
   lines.push('');
 
   if (payload.paymentMethod === 'upi') {
-    const statusLabel = payload.upiPaidConfirmed
-      ? 'Paid Online (QR / PhonePe / UPI)'
-      : 'Online Payment — QR / PhonePe (Will share screenshot)';
-    lines.push(`*Payment:* ${statusLabel}`);
+    lines.push('*Payment Mode:* Online Payment (QR / PhonePe / UPI)');
+    lines.push('*Payment Status:* Paid — Pending Screenshot Verification');
     if (payload.upiRef.trim()) {
-      lines.push(`UTR / Ref No: ${payload.upiRef.trim()}`);
+      lines.push(`*UTR / Transaction No:* ${payload.upiRef.trim()}`);
     }
+    lines.push('');
+    lines.push(
+      '📸 *Please share your payment screenshot here.* Your order will be confirmed only after payment screenshot verification.',
+    );
   } else {
-    lines.push('*Payment:* Cash on Delivery (COD)');
+    lines.push('*Payment Mode:* Cash on Delivery (COD)');
   }
 
   return lines.join('\n');

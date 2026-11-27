@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -42,6 +43,8 @@ interface CheckoutDrawerProps {
 interface FormErrors {
   name?: string;
   phone?: string;
+  upiPaid?: string;
+  upiRef?: string;
 }
 
 interface PlacedOrderRecord {
@@ -51,6 +54,7 @@ interface PlacedOrderRecord {
   deliveryFee: number;
   total: number;
   paymentMethod: PaymentMethod;
+  upiRef: string;
   whatsappUrl: string;
   messageText: string;
   customerName: string;
@@ -155,8 +159,14 @@ export function CheckoutDrawer({
   );
 
   const phoneDigits = sanitizePhoneDigits(customer.phone);
+  const trimmedUpiRef = upiRef.trim();
+  const isOnlinePaymentReady =
+    paymentMethod !== 'upi' || (upiPaidConfirmed && trimmedUpiRef.length >= 6);
   const isFormValid =
-    entries.length > 0 && customer.name.trim().length >= 2 && phoneDigits.length >= 10;
+    entries.length > 0 &&
+    customer.name.trim().length >= 2 &&
+    phoneDigits.length >= 10 &&
+    isOnlinePaymentReady;
 
   const validateAndShowErrors = (): boolean => {
     const nextErrors: FormErrors = {};
@@ -165,6 +175,14 @@ export function CheckoutDrawer({
     }
     if (phoneDigits.length < 10) {
       nextErrors.phone = 'Please enter a valid 10-digit phone number.';
+    }
+    if (paymentMethod === 'upi') {
+      if (!upiPaidConfirmed) {
+        nextErrors.upiPaid =
+          'First complete the online payment and tick "I have completed the online payment".';
+      } else if (trimmedUpiRef.length < 6) {
+        nextErrors.upiRef = 'Please enter a valid UTR / Transaction Reference Number (at least 6 characters).';
+      }
     }
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
@@ -183,6 +201,7 @@ export function CheckoutDrawer({
       deliveryFee,
       total,
       paymentMethod,
+      upiRef: trimmedUpiRef,
       whatsappUrl,
       messageText: orderMessage,
       customerName: customer.name.trim(),
@@ -248,7 +267,11 @@ export function CheckoutDrawer({
         <div className="flex items-center justify-between border-b border-[#E5E5E0] px-6 py-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#1A1918]">
-              {placedOrder ? 'Order Ready on WhatsApp' : 'Your Order'}
+              {placedOrder
+                ? placedOrder.paymentMethod === 'upi'
+                  ? 'Send Payment Screenshot'
+                  : 'Order Ready on WhatsApp'
+                : 'Your Order'}
             </h2>
             {!placedOrder && entries.length > 0 && (
               <p className="mt-0.5 text-xs text-[#63615C] tabular-nums">
@@ -270,17 +293,33 @@ export function CheckoutDrawer({
         <div className="flex-1 overflow-y-auto px-6 py-6">
           {placedOrder ? (
             <div className="space-y-6">
-              <div className="flex flex-col items-center rounded-2xl border border-[#BBF7D0] bg-[#F0FDF4] px-6 py-7 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#15803D] text-white">
-                  <CheckCircle2 className="h-7 w-7" strokeWidth={2} />
+              {placedOrder.paymentMethod === 'upi' ? (
+                <div className="flex flex-col items-center rounded-2xl border border-[#F5D0A9] bg-[#FFFBEB] px-6 py-7 text-center">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#B93815] text-white">
+                    <Camera className="h-6 w-6" strokeWidth={2} />
+                  </div>
+                  <h3 className="mt-3.5 font-display text-xl font-semibold text-[#7C2D12]">
+                    Order #{placedOrder.orderId} · Screenshot Required
+                  </h3>
+                  <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-[#9A3412]">
+                    WhatsApp has opened with your order &amp; UTR number. Please send your{' '}
+                    <strong>payment screenshot</strong> in the WhatsApp chat — {kitchen.kitchenName}{' '}
+                    will confirm your order only after verifying the screenshot.
+                  </p>
                 </div>
-                <h3 className="mt-3.5 font-display text-xl font-semibold text-[#14532D]">
-                  Order #{placedOrder.orderId} Prepared
-                </h3>
-                <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-[#166534]">
-                  WhatsApp has opened with your complete order details. Tap <strong>Send</strong> inside WhatsApp to confirm with {kitchen.kitchenName}.
-                </p>
-              </div>
+              ) : (
+                <div className="flex flex-col items-center rounded-2xl border border-[#BBF7D0] bg-[#F0FDF4] px-6 py-7 text-center">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#15803D] text-white">
+                    <CheckCircle2 className="h-7 w-7" strokeWidth={2} />
+                  </div>
+                  <h3 className="mt-3.5 font-display text-xl font-semibold text-[#14532D]">
+                    Order #{placedOrder.orderId} Prepared
+                  </h3>
+                  <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-[#166534]">
+                    WhatsApp has opened with your complete order details. Tap <strong>Send</strong> inside WhatsApp to confirm with {kitchen.kitchenName}.
+                  </p>
+                </div>
+              )}
 
               <div className="rounded-xl border border-[#E5E5E0] bg-white p-5">
                 <div className="mb-3 flex items-center justify-between border-b border-[#F0EFEA] pb-3 text-sm">
@@ -314,10 +353,18 @@ export function CheckoutDrawer({
                     <span>Payment Mode</span>
                     <span className="font-medium text-[#1A1918]">
                       {placedOrder.paymentMethod === 'upi'
-                        ? 'Online Payment (QR / PhonePe)'
+                        ? 'Online Payment (Pending Screenshot)'
                         : 'Cash on Delivery'}
                     </span>
                   </div>
+                  {placedOrder.paymentMethod === 'upi' && placedOrder.upiRef && (
+                    <div className="flex items-center justify-between text-[#63615C]">
+                      <span>UTR Number</span>
+                      <span className="font-medium text-[#1A1918] tabular-nums">
+                        {placedOrder.upiRef}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between border-t border-[#E5E5E0] pt-2.5 text-base font-semibold text-[#1A1918]">
                     <span>Total Payable</span>
                     <span className="tabular-nums">{formatRupees(placedOrder.total)}</span>
@@ -333,7 +380,9 @@ export function CheckoutDrawer({
                   className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#166534] whitespace-nowrap"
                 >
                   <MessageCircle className="h-4 w-4" />
-                  Open WhatsApp Again
+                  {placedOrder.paymentMethod === 'upi'
+                    ? 'Open WhatsApp & Send Screenshot'
+                    : 'Open WhatsApp Again'}
                 </a>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -682,33 +731,80 @@ export function CheckoutDrawer({
                       </div>
                     )}
 
-                    <div className="space-y-3 border-t border-[#E5E5E0] pt-4">
+                    <div className="space-y-3.5 border-t border-[#E5E5E0] pt-4">
+                      {/* Step 2: Confirm Payment Completed Checkbox */}
                       <div>
-                        <label
-                          htmlFor="upi-ref"
-                          className="mb-1 block text-xs font-medium text-[#4A4844]"
-                        >
-                          PhonePe / UPI Transaction UTR Reference (Optional)
+                        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#E5E5E0] bg-white px-3.5 py-3 text-xs text-[#1A1918]">
+                          <input
+                            type="checkbox"
+                            checked={upiPaidConfirmed}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setUpiPaidConfirmed(checked);
+                              if (errors.upiPaid) {
+                                setErrors((prev) => ({ ...prev, upiPaid: undefined }));
+                              }
+                              if (!checked && errors.upiRef) {
+                                setErrors((prev) => ({ ...prev, upiRef: undefined }));
+                              }
+                            }}
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#D8D6CE] accent-[#15803D]"
+                          />
+                          <span className="leading-relaxed">
+                            <strong className="font-semibold">
+                              I have completed the {formatRupees(total)} online payment *
+                            </strong>
+                            <span className="mt-0.5 block text-[11px] text-[#63615C]">
+                              Tick this after paying via QR code or PhonePe to enter your UTR number.
+                            </span>
+                          </span>
                         </label>
-                        <input
-                          id="upi-ref"
-                          type="text"
-                          value={upiRef}
-                          onChange={(e) => setUpiRef(e.target.value)}
-                          placeholder="e.g. 432918273645"
-                          className="w-full rounded-lg border border-[#D8D6CE] bg-white px-3 py-2 text-xs text-[#1A1918] tabular-nums placeholder:text-[#9A968E] focus:border-[#1A1918] focus:outline-none"
-                        />
+                        {errors.upiPaid && (
+                          <p className="mt-1.5 text-xs font-medium text-[#B93815]">
+                            {errors.upiPaid}
+                          </p>
+                        )}
                       </div>
 
-                      <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#1A1918]">
-                        <input
-                          type="checkbox"
-                          checked={upiPaidConfirmed}
-                          onChange={(e) => setUpiPaidConfirmed(e.target.checked)}
-                          className="h-4 w-4 rounded border-[#D8D6CE] accent-[#15803D]"
-                        />
-                        <span>I have completed the {formatRupees(total)} online payment</span>
-                      </label>
+                      {/* Step 3: Mandatory UTR Number (unlocked once payment checkbox is ticked) */}
+                      {upiPaidConfirmed && (
+                        <div>
+                          <label
+                            htmlFor="upi-ref"
+                            className="mb-1 block text-xs font-medium text-[#4A4844]"
+                          >
+                            Enter UTR / Transaction Reference Number *
+                          </label>
+                          <input
+                            id="upi-ref"
+                            type="text"
+                            value={upiRef}
+                            onChange={(e) => {
+                              setUpiRef(e.target.value);
+                              if (errors.upiRef) {
+                                setErrors((prev) => ({ ...prev, upiRef: undefined }));
+                              }
+                            }}
+                            placeholder="e.g. 432918273645"
+                            className="w-full rounded-lg border border-[#D8D6CE] bg-white px-3 py-2.5 text-xs text-[#1A1918] tabular-nums placeholder:text-[#9A968E] focus:border-[#1A1918] focus:outline-none"
+                          />
+                          {errors.upiRef && (
+                            <p className="mt-1 text-xs font-medium text-[#B93815]">
+                              {errors.upiRef}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Step 5 Notice: WhatsApp Screenshot Required for Confirmation */}
+                      <div className="flex items-start gap-2 rounded-lg border border-[#F5D0A9] bg-[#FFFBEB] px-3 py-2.5 text-[11px] leading-relaxed text-[#9A3412]">
+                        <Camera className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B93815]" />
+                        <span>
+                          After clicking <strong>Place Order on WhatsApp</strong>, please send your{' '}
+                          <strong>payment screenshot</strong> in WhatsApp chat. Your order will be
+                          confirmed only after payment screenshot verification.
+                        </span>
+                      </div>
                     </div>
                   </div>
                 ) : (
@@ -733,7 +829,7 @@ export function CheckoutDrawer({
                 className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#166534] whitespace-nowrap"
               >
                 <MessageCircle className="h-4 w-4" />
-                Order on WhatsApp · {formatRupees(total)}
+                Place Order on WhatsApp · {formatRupees(total)}
               </a>
             ) : (
               <button
