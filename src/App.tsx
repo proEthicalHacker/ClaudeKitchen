@@ -20,6 +20,9 @@ import { MenuCard } from './components/MenuCard';
 import { CheckoutDrawer } from './components/CheckoutDrawer';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { SocialIcon, normalizeSafeUrl } from './components/SocialIcon';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { MobileBottomNav, type MobileNavTab } from './components/MobileBottomNav';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 export default function App() {
   const [kitchenConfig, setKitchenConfig] = useState<KitchenConfig>(() =>
@@ -34,6 +37,7 @@ export default function App() {
   const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileNavTab>('home');
 
   useEffect(() => {
     document.title = `${kitchenConfig.kitchenName} — Homestyle Roti & Sabji Cloud Kitchen`;
@@ -136,17 +140,23 @@ export default function App() {
 
   const scrollToMenuWithCategory = (category: MenuCategory) => {
     setActiveCategory(category);
+    setMobileTab('menu');
     const el = document.getElementById('menu');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth' });
     }
   };
 
+  const scrollToTop = () => {
+    setMobileTab('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className="min-h-screen bg-white text-[#1A1918]">
       {/* Top Bar — Strict 3-zone single-row contract */}
       <header className="sticky top-0 z-40 border-b border-[#E5E5E0] bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 md:h-16 lg:px-8">
           {/* Zone 1: Single-line Brand Wordmark (with optional owner logo) */}
           <a
             href="#top"
@@ -217,9 +227,9 @@ export default function App() {
         </div>
       </header>
 
-      <main id="top" className={cartCount > 0 ? 'pb-20 md:pb-0' : ''}>
+      <main id="top" className="pb-20 md:pb-0">
         {/* Section 1: Editorial 2-Column Split Hero */}
-        <section className="mx-auto max-w-6xl px-4 pt-10 pb-12 sm:px-6 lg:px-8 lg:pt-14 lg:pb-16">
+        <section className="mx-auto max-w-6xl px-4 pt-8 pb-12 sm:px-6 lg:px-8 lg:pt-14 lg:pb-16">
           <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12 lg:gap-12">
             <div className="flex flex-col justify-center lg:col-span-6">
               <p className="text-sm font-medium text-[#B93815]">
@@ -241,22 +251,17 @@ export default function App() {
                 {kitchenConfig.heroSubtitle}
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-4">
+              <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <a
                   href="#menu"
+                  onClick={() => setMobileTab('menu')}
                   className="inline-flex min-h-[46px] items-center gap-2 rounded-lg bg-[#B93815] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#9A2E10] whitespace-nowrap shrink-0"
                 >
                   Order From Menu
                   <ArrowRight className="h-4 w-4" />
                 </a>
 
-                <button
-                  type="button"
-                  onClick={() => scrollToMenuWithCategory('thalis')}
-                  className="inline-flex min-h-[46px] cursor-pointer items-center rounded-lg border border-[#D8D6CE] bg-white px-5 py-3 text-sm font-medium text-[#1A1918] transition-colors hover:border-[#1A1918] whitespace-nowrap shrink-0"
-                >
-                  View Daily Thalis
-                </button>
+                <PWAInstallButton kitchenName={kitchenConfig.kitchenName} variant="hero" />
               </div>
 
               <div className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#63615C]">
@@ -511,6 +516,7 @@ export default function App() {
               <a href="#how-it-works" className="hover:text-[#1A1918] whitespace-nowrap">
                 How It Works
               </a>
+              <PWAInstallButton kitchenName={kitchenConfig.kitchenName} variant="footer" />
               <button
                 type="button"
                 onClick={() => setIsAdminOpen(true)}
@@ -523,29 +529,32 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Compact Mobile Bag Bar (<= 56px, visible only on mobile when bag has items) */}
-      {cartCount > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E5E5E0] bg-white px-4 py-2 md:hidden">
-          <button
-            type="button"
-            onClick={() => setIsCheckoutOpen(true)}
-            className="flex h-11 w-full cursor-pointer items-center justify-between rounded-lg bg-[#B93815] px-4 text-sm font-semibold text-white"
-          >
-            <span className="tabular-nums">
-              {cartCount} {cartCount === 1 ? 'item' : 'items'} · {formatRupees(cartSubtotal)}
-            </span>
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              Checkout
-              <ArrowRight className="h-4 w-4" />
-            </span>
-          </button>
-        </div>
-      )}
+      {/* Android-style Mobile Bottom Navigation Bar */}
+      <MobileBottomNav
+        activeTab={isCheckoutOpen ? 'bag' : isAdminOpen ? 'admin' : mobileTab}
+        cartCount={cartCount}
+        onSelectHome={scrollToTop}
+        onSelectMenu={() => scrollToMenuWithCategory('all')}
+        onOpenBag={() => {
+          setMobileTab('bag');
+          setIsCheckoutOpen(true);
+        }}
+        onOpenAdmin={() => {
+          setMobileTab('admin');
+          setIsAdminOpen(true);
+        }}
+      />
+
+      {/* Offline Connectivity Notice */}
+      <OfflineIndicator />
 
       {/* Checkout & WhatsApp Handoff Drawer */}
       <CheckoutDrawer
         isOpen={isCheckoutOpen}
-        onClose={() => setIsCheckoutOpen(false)}
+        onClose={() => {
+          setIsCheckoutOpen(false);
+          setMobileTab('menu');
+        }}
         entries={cartEntries}
         kitchen={kitchenConfig}
         onIncrement={handleIncrement}
@@ -556,7 +565,10 @@ export default function App() {
       {/* Full Owner Admin Panel Modal */}
       <AdminPanelModal
         isOpen={isAdminOpen}
-        onClose={() => setIsAdminOpen(false)}
+        onClose={() => {
+          setIsAdminOpen(false);
+          setMobileTab('home');
+        }}
         config={kitchenConfig}
         menuItems={menuItems}
         credentials={adminCredentials}
