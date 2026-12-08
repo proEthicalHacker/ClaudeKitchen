@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Search, ShoppingBag, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, Search, ShoppingBag, X } from 'lucide-react';
 import {
   CATEGORIES,
   IMAGES,
   loadAdminCredentials,
+  loadCartQuantities,
   loadKitchenConfig,
   loadMenuItems,
   saveAdminCredentials,
+  saveCartQuantities,
   saveKitchenConfig,
   saveMenuItems,
   type AdminCredentials,
@@ -34,7 +36,9 @@ export default function App() {
   );
   const [activeCategory, setActiveCategory] = useState<MenuCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
+  const [cartQuantities, setCartQuantities] = useState<Record<string, number>>(() =>
+    loadCartQuantities(),
+  );
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileNavTab>('home');
@@ -42,6 +46,10 @@ export default function App() {
   useEffect(() => {
     document.title = `${kitchenConfig.kitchenName} — Homestyle Roti & Sabji Cloud Kitchen`;
   }, [kitchenConfig.kitchenName]);
+
+  useEffect(() => {
+    saveCartQuantities(cartQuantities);
+  }, [cartQuantities]);
 
   const availableItems = useMemo(
     () => menuItems.filter((item) => item.available !== false),
@@ -110,14 +118,18 @@ export default function App() {
     setCartQuantities({});
   };
 
-  const handleSaveKitchenConfig = (next: KitchenConfig) => {
-    setKitchenConfig(next);
-    saveKitchenConfig(next);
+  const handleSaveKitchenConfig = (next: KitchenConfig): boolean => {
+    const saved = saveKitchenConfig(next);
+    if (saved) {
+      setKitchenConfig(next);
+    }
+    return saved;
   };
 
-  const handleSaveMenuItems = (next: MenuItem[]) => {
+  const handleSaveMenuItems = (next: MenuItem[]): boolean => {
+    const saved = saveMenuItems(next);
+    if (!saved) return false;
     setMenuItems(next);
-    saveMenuItems(next);
     // Clean up cart entries for removed or paused dishes
     const availableIds = new Set(
       next.filter((item) => item.available !== false).map((item) => item.id),
@@ -131,11 +143,15 @@ export default function App() {
       });
       return cleaned;
     });
+    return true;
   };
 
-  const handleSaveAdminCredentials = (next: AdminCredentials) => {
-    setAdminCredentials(next);
-    saveAdminCredentials(next);
+  const handleSaveAdminCredentials = (next: AdminCredentials): boolean => {
+    const saved = saveAdminCredentials(next);
+    if (saved) {
+      setAdminCredentials(next);
+    }
+    return saved;
   };
 
   const scrollToMenuWithCategory = (category: MenuCategory) => {
@@ -156,20 +172,20 @@ export default function App() {
     <div className="min-h-screen bg-white text-[#1A1918]">
       {/* Top Bar — Strict 3-zone single-row contract */}
       <header className="sticky top-0 z-40 border-b border-[#E5E5E0] bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 md:h-16 lg:px-8">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6 md:h-16 lg:gap-8 lg:px-8">
           {/* Zone 1: Single-line Brand Wordmark (with optional owner logo) */}
           <a
             href="#top"
-            className="flex items-center gap-2.5 font-display text-xl font-semibold tracking-tight text-[#1A1918] whitespace-nowrap shrink-0"
+            className="flex min-w-0 items-center gap-2.5 font-display text-lg font-semibold tracking-tight text-[#1A1918] sm:text-xl"
           >
             {kitchenConfig.logoDataUrl && (
               <img
                 src={kitchenConfig.logoDataUrl}
                 alt={`${kitchenConfig.kitchenName} logo`}
-                className="h-8 w-8 rounded-md object-cover"
+                className="h-8 w-8 shrink-0 rounded-md object-cover"
               />
             )}
-            <span>{kitchenConfig.kitchenName}</span>
+            <span className="truncate">{kitchenConfig.kitchenName}</span>
           </a>
 
           {/* Zone 2: 4 concise single-line text nav links */}
@@ -211,13 +227,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setIsCheckoutOpen(true)}
-              className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1A1918] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#B93815] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B93815] whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1A1918] px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-[#B93815] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B93815] sm:px-4 whitespace-nowrap shrink-0 tabular-nums"
               aria-label="Open order bag"
             >
               <ShoppingBag className="h-4 w-4" />
               {cartCount > 0 ? (
                 <span>
-                  Bag · {formatRupees(cartSubtotal)} ({cartCount})
+                  <span className="hidden sm:inline">Bag · </span>
+                  {formatRupees(cartSubtotal)} ({cartCount})
                 </span>
               ) : (
                 <span>Bag</span>
@@ -227,7 +244,20 @@ export default function App() {
         </div>
       </header>
 
-      <main id="top" className="pb-20 md:pb-0">
+      {/* Kitchen Closed Banner (shown only when owner pauses ordering in Admin Panel) */}
+      {!kitchenConfig.isAcceptingOrders && (
+        <div
+          role="status"
+          className="border-b border-[#F5C2B4] bg-[#FFF7F5] px-4 py-2.5 text-center text-xs font-medium text-[#9A2E10]"
+        >
+          <span className="inline-flex items-center justify-center gap-1.5">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#B93815]" />
+            <span>{kitchenConfig.closedNotice}</span>
+          </span>
+        </div>
+      )}
+
+      <main id="top">
         {/* Section 1: Editorial 2-Column Split Hero */}
         <section className="mx-auto max-w-6xl px-4 pt-8 pb-12 sm:px-6 lg:px-8 lg:pt-14 lg:pb-16">
           <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12 lg:gap-12">
@@ -239,7 +269,7 @@ export default function App() {
               <h1
                 className="mt-3 font-display font-semibold tracking-tight text-[#1A1918]"
                 style={{
-                  fontSize: 'clamp(2.25rem, 3.8vw, 3.45rem)',
+                  fontSize: 'clamp(2.1rem, 3.8vw, 3.45rem)',
                   lineHeight: 1.08,
                   textWrap: 'balance',
                 }}
@@ -266,10 +296,20 @@ export default function App() {
 
               <div className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#63615C]">
                 <span>Open daily {kitchenConfig.openHours}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  Free delivery above {formatRupees(kitchenConfig.freeDeliveryAbove)}
-                </span>
+                {kitchenConfig.freeDeliveryAbove > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Free delivery above {formatRupees(kitchenConfig.freeDeliveryAbove)}
+                    </span>
+                  </>
+                )}
+                {kitchenConfig.minOrderAmount > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Min order {formatRupees(kitchenConfig.minOrderAmount)}</span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{kitchenConfig.serviceArea}</span>
               </div>
@@ -278,8 +318,8 @@ export default function App() {
             <div className="lg:col-span-6">
               <div className="h-full overflow-hidden rounded-2xl border border-[#E5E5E0] bg-[#F7F7F5]">
                 <DishImage
-                  src={IMAGES.thali}
-                  alt="Authentic North Indian homestyle vegetarian thali with tawa rotis, paneer masala, dal tadka, and jeera rice"
+                  src={kitchenConfig.heroImageDataUrl || IMAGES.thali}
+                  alt={`${kitchenConfig.kitchenName} freshly prepared vegetarian homestyle meal`}
                   aspectClassName="aspect-[4/3] lg:aspect-auto lg:h-full"
                 />
               </div>
@@ -301,29 +341,29 @@ export default function App() {
               </p>
             </div>
             <div>
-              <p className="text-sm font-semibold text-[#1A1918]">UPI QR or Cash</p>
+              <p className="text-sm font-semibold text-[#1A1918]">Online QR &amp; PhonePe</p>
               <p className="mt-1 text-xs leading-relaxed text-[#63615C]">
-                Scan our UPI QR online or pay cash at delivery.
+                Pay securely via QR code, PhonePe number, or any UPI app.
               </p>
             </div>
             <div>
-              <p className="text-sm font-semibold text-[#1A1918]">Instant Confirmation</p>
+              <p className="text-sm font-semibold text-[#1A1918]">WhatsApp Confirmation</p>
               <p className="mt-1 text-xs leading-relaxed text-[#63615C]">
-                Just enter your name &amp; phone — your order reaches our kitchen immediately.
+                Enter UTR and share your payment screenshot on WhatsApp to confirm.
               </p>
             </div>
           </div>
         </section>
 
         {/* Section 2: Interactive Menu Catalog */}
-        <section id="menu" className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+        <section id="menu" className="scroll-mt-20 mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
           <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
             <div>
               <h2 className="font-display text-3xl font-semibold tracking-tight text-[#1A1918]">
                 Today&apos;s Kitchen Menu
               </h2>
               <p className="mt-1.5 text-sm text-[#63615C]">
-                Select items and tap Bag to confirm via UPI QR or Cash on Delivery.
+                Select items, pay online via QR or PhonePe, and share screenshot on WhatsApp.
               </p>
             </div>
 
@@ -418,7 +458,7 @@ export default function App() {
         {/* Section 3: How Direct WhatsApp Ordering Works */}
         <section
           id="how-it-works"
-          className="border-t border-[#E5E5E0] bg-[#F7F7F5] py-14 lg:py-20"
+          className="scroll-mt-20 border-t border-[#E5E5E0] bg-[#F7F7F5] py-14 lg:py-20"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
             <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
@@ -427,7 +467,7 @@ export default function App() {
                   Simple 3-step direct order
                 </h2>
                 <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-[#63615C]">
-                  Built so regular customers can order everyday roti and sabji in seconds — only name and phone number needed.
+                  Built so regular customers can order everyday roti and sabji in seconds — only name, phone number, and online payment needed.
                 </p>
               </div>
               <button
@@ -446,27 +486,27 @@ export default function App() {
                   Pick roti, sabji &amp; quantity
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#63615C]">
-                  Browse direct-kitchen prices, add your dishes to the bag, and enter just your name and phone number.
+                  Browse direct-kitchen prices, add your dishes to the bag, and enter your name and phone number.
                 </p>
               </div>
 
               <div className="rounded-xl border border-[#E5E5E0] bg-white p-6">
                 <p className="text-xs font-semibold text-[#B93815] tabular-nums">02.</p>
                 <h3 className="mt-2 text-base font-semibold text-[#1A1918]">
-                  Pay via UPI QR or Cash
+                  Pay online &amp; enter UTR
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#63615C]">
-                  Scan the live UPI QR code with GPay, PhonePe, or Paytm for exact order total, or select Cash on Delivery.
+                  Pay using our QR code or PhonePe number, tick payment completed, and enter your UTR reference number.
                 </p>
               </div>
 
               <div className="rounded-xl border border-[#E5E5E0] bg-white p-6">
                 <p className="text-xs font-semibold text-[#B93815] tabular-nums">03.</p>
                 <h3 className="mt-2 text-base font-semibold text-[#1A1918]">
-                  Direct WhatsApp order
+                  Send screenshot on WhatsApp
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#63615C]">
-                  Tap Place Order to jump straight to our WhatsApp with all items, total price, and payment mode pre-filled.
+                  Tap Place Order on WhatsApp and share your payment screenshot in chat to confirm your order.
                 </p>
               </div>
             </div>
@@ -475,7 +515,11 @@ export default function App() {
       </main>
 
       {/* Quiet Minimal Footer with Custom Social Media Link Icons */}
-      <footer className="border-t border-[#E5E5E0] bg-white">
+      <footer
+        className={`border-t border-[#E5E5E0] bg-white md:pb-0 ${
+          cartCount > 0 ? 'pb-36' : 'pb-20'
+        }`}
+      >
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center lg:px-8">
           <div>
             <p className="font-display text-lg font-semibold text-[#1A1918]">
@@ -528,6 +572,29 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Compact Floating Cart Bar on Mobile when items are in Bag */}
+      {cartCount > 0 && !isCheckoutOpen && !isAdminOpen && (
+        <div className="fixed inset-x-4 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('bag');
+              setIsCheckoutOpen(true);
+            }}
+            className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl bg-[#1A1918] px-4 py-3 text-sm font-semibold text-white shadow-lg transition-colors active:bg-[#B93815]"
+          >
+            <span className="flex items-center gap-2 tabular-nums">
+              <ShoppingBag className="h-4 w-4 text-[#F5C2B4]" />
+              {cartCount} {cartCount === 1 ? 'item' : 'items'} · {formatRupees(cartSubtotal)}
+            </span>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-white">
+              Checkout
+              <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Android-style Mobile Bottom Navigation Bar */}
       <MobileBottomNav

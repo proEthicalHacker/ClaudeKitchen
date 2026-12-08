@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'Rasoi Ghar — Cloud Kitchen',
           short_name: 'Rasoi Ghar',
           description:
-            'Direct homestyle roti & sabji cloud kitchen ordering with UPI QR, Cash on Delivery, and WhatsApp order confirmation.',
+            'Direct homestyle roti & sabji cloud kitchen ordering with Online Payment (QR, PhonePe, UPI) and WhatsApp order confirmation.',
           lang: 'en',
           dir: 'ltr',
           categories: ['food', 'shopping'],
@@ -32,7 +32,7 @@ export default defineConfig(() => {
           theme_color: '#ffffff',
           background_color: '#ffffff',
           display: 'standalone',
-          orientation: 'portrait',
+          orientation: 'any',
           start_url: '/',
           scope: '/',
           icons: [

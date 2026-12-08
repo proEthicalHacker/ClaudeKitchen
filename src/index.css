@@ -6,11 +6,13 @@
 }
 
 @layer base {
-  html {
+  html,
+  body {
     font-family: var(--font-sans);
     background-color: #ffffff;
     color: #1a1918;
     overscroll-behavior-y: contain;
+    overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
   }
 

@@ -31,6 +31,7 @@ export interface SocialLink {
 export interface KitchenConfig {
   kitchenName: string;
   logoDataUrl: string;
+  heroImageDataUrl: string;
   heroTagline: string;
   heroTitle: string;
   heroSubtitle: string;
@@ -41,6 +42,9 @@ export interface KitchenConfig {
   customQrDataUrl: string;
   deliveryFee: number;
   freeDeliveryAbove: number;
+  minOrderAmount: number;
+  isAcceptingOrders: boolean;
+  closedNotice: string;
   openHours: string;
   serviceArea: string;
   socialLinks: SocialLink[];
@@ -59,10 +63,11 @@ export const DEFAULT_ADMIN_CREDENTIALS: AdminCredentials = {
 export const DEFAULT_KITCHEN_CONFIG: KitchenConfig = {
   kitchenName: 'Rasoi Ghar',
   logoDataUrl: '',
+  heroImageDataUrl: '',
   heroTagline: 'Direct Cloud Kitchen · Pure Vegetarian',
   heroTitle: 'Fresh tawa roti & homestyle sabji, ordered direct.',
   heroSubtitle:
-    'Skip third-party commission markups. Choose your freshly cooked daily meal, pay via UPI QR or Cash on Delivery, and confirm your order directly on WhatsApp.',
+    'Skip third-party commission markups. Choose your freshly cooked daily meal, pay online via QR or PhonePe, and share your screenshot on WhatsApp for instant confirmation.',
   whatsappNumber: '919602168264',
   upiId: 'rasoighar@upi',
   upiPayeeName: 'Rasoi Ghar Kitchen',
@@ -70,6 +75,9 @@ export const DEFAULT_KITCHEN_CONFIG: KitchenConfig = {
   customQrDataUrl: '',
   deliveryFee: 25,
   freeDeliveryAbove: 299,
+  minOrderAmount: 0,
+  isAcceptingOrders: true,
+  closedNotice: 'Kitchen is currently closed for orders. Please check back during open hours.',
   openHours: '11:00 AM – 10:30 PM',
   serviceArea: 'Local Delivery within 5 km',
   socialLinks: [
@@ -97,6 +105,7 @@ export const DEFAULT_KITCHEN_CONFIG: KitchenConfig = {
 const CONFIG_STORAGE_KEY = 'rasoi_ghar_kitchen_config_v1';
 const MENU_STORAGE_KEY = 'rasoi_ghar_menu_items_v1';
 const ADMIN_CREDS_STORAGE_KEY = 'rasoi_ghar_admin_creds_v1';
+const CART_STORAGE_KEY = 'rasoi_ghar_cart_v1';
 
 export const IMAGES = {
   thali: '/src/assets/images/hero_indian_thali_1795707350439.jpg',
@@ -292,10 +301,17 @@ export function loadKitchenConfig(): KitchenConfig {
       !parsed.whatsappNumber || parsed.whatsappNumber === '919876543210'
         ? DEFAULT_KITCHEN_CONFIG.whatsappNumber
         : parsed.whatsappNumber;
+    const normalizedHeroSubtitle =
+      !parsed.heroSubtitle || parsed.heroSubtitle.toLowerCase().includes('cash on delivery')
+        ? DEFAULT_KITCHEN_CONFIG.heroSubtitle
+        : parsed.heroSubtitle;
     return {
       ...DEFAULT_KITCHEN_CONFIG,
       ...parsed,
       whatsappNumber: normalizedPhone,
+      heroSubtitle: normalizedHeroSubtitle,
+      heroImageDataUrl:
+        typeof parsed.heroImageDataUrl === 'string' ? parsed.heroImageDataUrl : '',
       phonePeNumber:
         typeof parsed.phonePeNumber === 'string'
           ? parsed.phonePeNumber
@@ -310,6 +326,15 @@ export function loadKitchenConfig(): KitchenConfig {
         typeof parsed.freeDeliveryAbove === 'number' && !Number.isNaN(parsed.freeDeliveryAbove)
           ? Math.max(0, parsed.freeDeliveryAbove)
           : DEFAULT_KITCHEN_CONFIG.freeDeliveryAbove,
+      minOrderAmount:
+        typeof parsed.minOrderAmount === 'number' && !Number.isNaN(parsed.minOrderAmount)
+          ? Math.max(0, parsed.minOrderAmount)
+          : DEFAULT_KITCHEN_CONFIG.minOrderAmount,
+      isAcceptingOrders: parsed.isAcceptingOrders !== false,
+      closedNotice:
+        typeof parsed.closedNotice === 'string' && parsed.closedNotice.trim().length > 0
+          ? parsed.closedNotice
+          : DEFAULT_KITCHEN_CONFIG.closedNotice,
       socialLinks: Array.isArray(parsed.socialLinks)
         ? parsed.socialLinks
         : DEFAULT_KITCHEN_CONFIG.socialLinks,
@@ -319,11 +344,12 @@ export function loadKitchenConfig(): KitchenConfig {
   }
 }
 
-export function saveKitchenConfig(config: KitchenConfig): void {
+export function saveKitchenConfig(config: KitchenConfig): boolean {
   try {
     window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config));
+    return true;
   } catch {
-    // Ignore storage quota or private-mode errors
+    return false;
   }
 }
 
@@ -342,11 +368,12 @@ export function loadMenuItems(): MenuItem[] {
   }
 }
 
-export function saveMenuItems(items: MenuItem[]): void {
+export function saveMenuItems(items: MenuItem[]): boolean {
   try {
     window.localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(items));
+    return true;
   } catch {
-    // Ignore storage errors
+    return false;
   }
 }
 
@@ -367,10 +394,37 @@ export function loadAdminCredentials(): AdminCredentials {
   }
 }
 
-export function saveAdminCredentials(creds: AdminCredentials): void {
+export function saveAdminCredentials(creds: AdminCredentials): boolean {
   try {
     window.localStorage.setItem(ADMIN_CREDS_STORAGE_KEY, JSON.stringify(creds));
+    return true;
   } catch {
-    // Ignore storage errors
+    return false;
+  }
+}
+
+export function loadCartQuantities(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(CART_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const cleaned: Record<string, number> = {};
+    Object.entries(parsed).forEach(([id, qty]) => {
+      if (typeof qty === 'number' && Number.isFinite(qty) && qty > 0) {
+        cleaned[id] = Math.min(99, Math.floor(qty));
+      }
+    });
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCartQuantities(quantities: Record<string, number>): void {
+  try {
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(quantities));
+  } catch {
+    // Ignore storage quota errors for cart cache
   }
 }

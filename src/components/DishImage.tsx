@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Utensils } from 'lucide-react';
 
 interface DishImageProps {
@@ -15,6 +15,10 @@ export function DishImage({
   aspectClassName = 'aspect-[4/3]',
 }: DishImageProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (failed || !src) {
     return (

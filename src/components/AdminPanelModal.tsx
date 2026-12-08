@@ -14,6 +14,7 @@ import {
   Plus,
   QrCode,
   RotateCcw,
+  Search,
   Smartphone,
   Store,
   Trash2,
@@ -41,7 +42,7 @@ import {
   formatRupees,
   sanitizePhoneDigits,
 } from '../utils/whatsapp';
-import { SocialIcon } from './SocialIcon';
+import { SocialIcon, normalizeSafeUrl } from './SocialIcon';
 
 interface AdminPanelModalProps {
   isOpen: boolean;
@@ -49,9 +50,9 @@ interface AdminPanelModalProps {
   config: KitchenConfig;
   menuItems: MenuItem[];
   credentials: AdminCredentials;
-  onSaveConfig: (next: KitchenConfig) => void;
-  onSaveMenuItems: (next: MenuItem[]) => void;
-  onSaveCredentials: (next: AdminCredentials) => void;
+  onSaveConfig: (next: KitchenConfig) => boolean;
+  onSaveMenuItems: (next: MenuItem[]) => boolean;
+  onSaveCredentials: (next: AdminCredentials) => boolean;
 }
 
 type AdminTab = 'payments' | 'menu' | 'brand' | 'account';
@@ -81,54 +82,39 @@ const EMPTY_DISH_DRAFT: DishDraft = {
   available: true,
 };
 
-function readFileAsDataUrl(file: File, maxBytes = 1_500_000): Promise<string> {
+interface ImageOptimizeOptions {
+  maxSide: number;
+  quality?: number;
+  preserveTransparency?: boolean;
+}
+
+function readOptimizedImageAsDataUrl(
+  file: File,
+  options: ImageOptimizeOptions,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
       reject(new Error('Please select a valid image file (PNG, JPG, WebP, or SVG).'));
       return;
     }
-    if (file.size > maxBytes) {
-      reject(new Error('Image is too large. Please pick an image under 1.5 MB.'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Could not read selected image.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Could not read selected image.'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function readQrImageAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Please select a valid QR image file (PNG, JPG, or WebP).'));
-      return;
-    }
     if (file.size > 6_000_000) {
-      reject(new Error('QR image is too large. Please pick an image under 6 MB.'));
+      reject(new Error('Image is too large. Please pick an image under 6 MB.'));
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result !== 'string') {
-        reject(new Error('Could not read QR image.'));
+        reject(new Error('Could not read selected image.'));
         return;
       }
       const rawDataUrl = reader.result;
-      if (file.size <= 300_000) {
+      if (file.type === 'image/svg+xml' || file.size <= 160_000) {
         resolve(rawDataUrl);
         return;
       }
       const img = new Image();
       img.onload = () => {
-        const maxSide = 680;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const scale = Math.min(1, options.maxSide / Math.max(img.width, img.height));
         const width = Math.max(1, Math.round(img.width * scale));
         const height = Math.max(1, Math.round(img.height * scale));
         const canvas = document.createElement('canvas');
@@ -139,15 +125,18 @@ function readQrImageAsDataUrl(file: File): Promise<string> {
           resolve(rawDataUrl);
           return;
         }
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
+        if (!options.preserveTransparency) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+        }
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.88));
+        const outputMime = options.preserveTransparency ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(outputMime, options.quality ?? 0.85));
       };
       img.onerror = () => resolve(rawDataUrl);
       img.src = rawDataUrl;
     };
-    reader.onerror = () => reject(new Error('Could not read QR image.'));
+    reader.onerror = () => reject(new Error('Could not read selected image.'));
     reader.readAsDataURL(file);
   });
 }
@@ -183,6 +172,8 @@ export function AdminPanelModal({
   const [dishDraft, setDishDraft] = useState<DishDraft>(EMPTY_DISH_DRAFT);
   const [dishError, setDishError] = useState<string | null>(null);
   const [menuNotice, setMenuNotice] = useState<string | null>(null);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [menuSearch, setMenuSearch] = useState('');
   const [confirmResetMenu, setConfirmResetMenu] = useState(false);
 
   // Credentials change form state
@@ -194,6 +185,7 @@ export function AdminPanelModal({
   const [credsNotice, setCredsNotice] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const heroImageInputRef = useRef<HTMLInputElement>(null);
   const dishImageInputRef = useRef<HTMLInputElement>(null);
   const customQrInputRef = useRef<HTMLInputElement>(null);
 
@@ -207,6 +199,7 @@ export function AdminPanelModal({
       setPaymentMessage(null);
       setPaymentError(null);
       setMenuNotice(null);
+      setMenuError(null);
       setCredsError(null);
       setCredsNotice(null);
       setConfirmResetMenu(false);
@@ -215,11 +208,16 @@ export function AdminPanelModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -249,12 +247,33 @@ export function AdminPanelModal({
     if (!file) return;
     setBrandError(null);
     try {
-      const dataUrl = await readFileAsDataUrl(file);
+      const dataUrl = await readOptimizedImageAsDataUrl(file, {
+        maxSide: 320,
+        quality: 0.88,
+        preserveTransparency: file.type === 'image/png' || file.type === 'image/webp',
+      });
       setConfigDraft((prev) => ({ ...prev, logoDataUrl: dataUrl }));
     } catch (err) {
       setBrandError(err instanceof Error ? err.message : 'Logo upload failed.');
     } finally {
       if (logoInputRef.current) logoInputRef.current.value = '';
+    }
+  };
+
+  const handleHeroImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBrandError(null);
+    try {
+      const dataUrl = await readOptimizedImageAsDataUrl(file, {
+        maxSide: 1200,
+        quality: 0.82,
+      });
+      setConfigDraft((prev) => ({ ...prev, heroImageDataUrl: dataUrl }));
+    } catch (err) {
+      setBrandError(err instanceof Error ? err.message : 'Hero photo upload failed.');
+    } finally {
+      if (heroImageInputRef.current) heroImageInputRef.current.value = '';
     }
   };
 
@@ -293,29 +312,51 @@ export function AdminPanelModal({
   const handleSaveBrand = (e: FormEvent) => {
     e.preventDefault();
     setBrandError(null);
-    const cleanedSocials = configDraft.socialLinks
-      .map((link) => ({
+    setBrandMessage(null);
+
+    const cleanedSocials: SocialLink[] = [];
+    for (const link of configDraft.socialLinks) {
+      const rawUrl = link.url.trim();
+      if (!rawUrl) continue;
+      const safeUrl = normalizeSafeUrl(rawUrl);
+      if (!safeUrl) {
+        setBrandError(`Invalid social media URL for "${link.label || link.platform}".`);
+        return;
+      }
+      cleanedSocials.push({
         ...link,
         label: link.label.trim() || link.platform,
-        url: link.url.trim(),
-      }))
-      .filter((link) => link.url.length > 0);
+        url: safeUrl,
+      });
+    }
 
+    // Only update brand/storefront fields so unsaved payment tab drafts never bleed over
     const nextConfig: KitchenConfig = {
       ...config,
-      ...configDraft,
       kitchenName: configDraft.kitchenName.trim() || DEFAULT_KITCHEN_CONFIG.kitchenName,
+      logoDataUrl: configDraft.logoDataUrl,
+      heroImageDataUrl: configDraft.heroImageDataUrl,
       heroTagline: configDraft.heroTagline.trim() || DEFAULT_KITCHEN_CONFIG.heroTagline,
       heroTitle: configDraft.heroTitle.trim() || DEFAULT_KITCHEN_CONFIG.heroTitle,
       heroSubtitle: configDraft.heroSubtitle.trim() || DEFAULT_KITCHEN_CONFIG.heroSubtitle,
       openHours: configDraft.openHours.trim() || DEFAULT_KITCHEN_CONFIG.openHours,
       serviceArea: configDraft.serviceArea.trim() || DEFAULT_KITCHEN_CONFIG.serviceArea,
+      isAcceptingOrders: configDraft.isAcceptingOrders,
+      closedNotice: configDraft.closedNotice.trim() || DEFAULT_KITCHEN_CONFIG.closedNotice,
       socialLinks: cleanedSocials,
     };
-    onSaveConfig(nextConfig);
-    setConfigDraft(nextConfig);
-    setBrandMessage('Brand, logo, and social links updated.');
-    window.setTimeout(() => setBrandMessage(null), 3000);
+
+    const saved = onSaveConfig(nextConfig);
+    if (!saved) {
+      setBrandError(
+        'Browser storage is full. Please upload smaller images or remove unused custom photos.',
+      );
+      return;
+    }
+
+    setConfigDraft((prev) => ({ ...prev, ...nextConfig }));
+    setBrandMessage('Brand, hero photo, kitchen status & social links updated.');
+    window.setTimeout(() => setBrandMessage(null), 3500);
   };
 
   // --- Direct WhatsApp Number, Custom QR & PhonePe Settings Handler ---
@@ -324,7 +365,10 @@ export function AdminPanelModal({
     if (!file) return;
     setPaymentError(null);
     try {
-      const dataUrl = await readQrImageAsDataUrl(file);
+      const dataUrl = await readOptimizedImageAsDataUrl(file, {
+        maxSide: 680,
+        quality: 0.88,
+      });
       setConfigDraft((prev) => ({ ...prev, customQrDataUrl: dataUrl }));
     } catch (err) {
       setPaymentError(err instanceof Error ? err.message : 'QR image upload failed.');
@@ -346,7 +390,9 @@ export function AdminPanelModal({
 
     const trimmedUpi = configDraft.upiId.trim();
     if (trimmedUpi && !trimmedUpi.includes('@')) {
-      setPaymentError('Enter a valid UPI ID containing "@" (e.g. mykitchen@okaxis) or leave it blank if using Custom QR / PhonePe.');
+      setPaymentError(
+        'Enter a valid UPI ID containing "@" (e.g. mykitchen@ybl) or leave it blank if using Custom QR / PhonePe.',
+      );
       return;
     }
 
@@ -356,28 +402,44 @@ export function AdminPanelModal({
       return;
     }
 
+    if (!configDraft.customQrDataUrl && !trimmedUpi && !cleanPhonePe) {
+      setPaymentError(
+        'Add at least one online payment option (Custom QR, PhonePe Number, or UPI ID) so customers can pay.',
+      );
+      return;
+    }
+
     const formattedWhatsApp = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
     const formattedPhonePe =
       cleanPhonePe.length === 12 && cleanPhonePe.startsWith('91')
         ? cleanPhonePe.slice(2)
         : cleanPhonePe;
 
+    // Only update payment & order fields so unsaved brand tab drafts never bleed over
     const nextConfig: KitchenConfig = {
       ...config,
-      ...configDraft,
       whatsappNumber: formattedWhatsApp,
       upiId: trimmedUpi,
       upiPayeeName:
         configDraft.upiPayeeName.trim() ||
-        configDraft.kitchenName.trim() ||
+        config.kitchenName.trim() ||
         DEFAULT_KITCHEN_CONFIG.upiPayeeName,
       phonePeNumber: formattedPhonePe,
       customQrDataUrl: configDraft.customQrDataUrl || '',
       deliveryFee: Math.max(0, Number(configDraft.deliveryFee) || 0),
       freeDeliveryAbove: Math.max(0, Number(configDraft.freeDeliveryAbove) || 0),
+      minOrderAmount: Math.max(0, Number(configDraft.minOrderAmount) || 0),
     };
-    onSaveConfig(nextConfig);
-    setConfigDraft(nextConfig);
+
+    const saved = onSaveConfig(nextConfig);
+    if (!saved) {
+      setPaymentError(
+        'Browser storage is full. Please upload a smaller QR image or remove unused custom photos.',
+      );
+      return;
+    }
+
+    setConfigDraft((prev) => ({ ...prev, ...nextConfig }));
     setPaymentMessage(
       `Saved! Orders redirect to WhatsApp +${formattedWhatsApp} and Online Payment settings are live.`,
     );
@@ -388,6 +450,7 @@ export function AdminPanelModal({
   const openAddDish = () => {
     setDishDraft(EMPTY_DISH_DRAFT);
     setDishError(null);
+    setMenuError(null);
     setIsEditingDish(true);
   };
 
@@ -404,6 +467,7 @@ export function AdminPanelModal({
       available: item.available !== false,
     });
     setDishError(null);
+    setMenuError(null);
     setIsEditingDish(true);
   };
 
@@ -412,7 +476,10 @@ export function AdminPanelModal({
     if (!file) return;
     setDishError(null);
     try {
-      const dataUrl = await readFileAsDataUrl(file);
+      const dataUrl = await readOptimizedImageAsDataUrl(file, {
+        maxSide: 720,
+        quality: 0.82,
+      });
       setDishDraft((prev) => ({ ...prev, image: dataUrl }));
     } catch (err) {
       setDishError(err instanceof Error ? err.message : 'Image upload failed.');
@@ -424,6 +491,7 @@ export function AdminPanelModal({
   const handleSaveDish = (e: FormEvent) => {
     e.preventDefault();
     setDishError(null);
+    setMenuError(null);
     const trimmedName = dishDraft.name.trim();
     const numericPrice = Number(dishDraft.price);
 
@@ -454,7 +522,14 @@ export function AdminPanelModal({
       ? menuItems.map((m) => (m.id === dishDraft.id ? nextItem : m))
       : [nextItem, ...menuItems];
 
-    onSaveMenuItems(nextList);
+    const saved = onSaveMenuItems(nextList);
+    if (!saved) {
+      setDishError(
+        'Browser storage is full. Please choose a preset photo or upload a smaller image.',
+      );
+      return;
+    }
+
     setIsEditingDish(false);
     setDishDraft(EMPTY_DISH_DRAFT);
     setMenuNotice(
@@ -467,7 +542,10 @@ export function AdminPanelModal({
     const nextList = menuItems.map((m) =>
       m.id === itemId ? { ...m, available: m.available === false ? true : false } : m,
     );
-    onSaveMenuItems(nextList);
+    const saved = onSaveMenuItems(nextList);
+    if (!saved) {
+      setMenuError('Could not save menu change because browser storage is full.');
+    }
   };
 
   const handleDeleteDish = (itemId: string) => {
@@ -483,6 +561,7 @@ export function AdminPanelModal({
   const handleResetDefaultMenu = () => {
     onSaveMenuItems(MENU_ITEMS);
     setConfirmResetMenu(false);
+    setMenuError(null);
     setMenuNotice('Default menu items restored.');
     window.setTimeout(() => setMenuNotice(null), 3000);
   };
@@ -656,9 +735,19 @@ export function AdminPanelModal({
     { id: 'account', label: 'Login Credentials', icon: KeyRound },
   ];
 
+  const filteredAdminMenu = menuItems.filter((item) => {
+    const q = menuSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.categoryLabel.toLowerCase().includes(q) ||
+      item.portion.toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-6 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-0 backdrop-blur-[1px] sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label="Kitchen Admin Dashboard"
@@ -666,15 +755,15 @@ export function AdminPanelModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#E5E5E0] bg-white shadow-2xl">
+      <div className="flex h-[100dvh] w-full max-w-4xl flex-col overflow-hidden rounded-none border-[#E5E5E0] bg-white shadow-2xl sm:h-[90dvh] sm:rounded-2xl sm:border">
         {/* Top Bar */}
-        <div className="flex items-center justify-between gap-4 border-b border-[#E5E5E0] px-6 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[#E5E5E0] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="min-w-0">
-            <h2 className="truncate font-display text-xl font-semibold text-[#1A1918]">
+            <h2 className="truncate font-display text-lg font-semibold text-[#1A1918] sm:text-xl">
               Admin Panel · {config.kitchenName}
             </h2>
-            <p className="text-xs text-[#63615C]">
-              Signed in as {credentials.username} · Changes apply instantly to your storefront
+            <p className="truncate text-xs text-[#63615C]">
+              Signed in as {credentials.username} · Changes apply instantly
             </p>
           </div>
 
@@ -685,7 +774,7 @@ export function AdminPanelModal({
               className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5E5E0] px-3 py-1.5 text-xs font-medium text-[#63615C] hover:border-[#1A1918] hover:text-[#1A1918] whitespace-nowrap"
             >
               <LogOut className="h-3.5 w-3.5" />
-              Sign Out
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
             <button
               type="button"
@@ -699,7 +788,7 @@ export function AdminPanelModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="border-b border-[#E5E5E0] bg-[#F7F7F5] px-6 py-2.5 overflow-x-auto">
+        <div className="overflow-x-auto border-b border-[#E5E5E0] bg-[#F7F7F5] px-4 py-2.5 sm:px-6">
           <div className="inline-flex items-center gap-1.5" role="tablist">
             {tabs.map((tab) => {
               const Icon = tab.icon;
@@ -729,7 +818,7 @@ export function AdminPanelModal({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="flex-1 overflow-y-auto px-4 pt-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6">
           {/* TAB 1: DIRECT WHATSAPP NUMBER & UPI PAYMENTS */}
           {activeTab === 'payments' && (
             <form onSubmit={handleSavePayments} className="max-w-2xl space-y-6">
@@ -951,7 +1040,7 @@ export function AdminPanelModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                   <label
                     htmlFor="pay-delivery-fee"
@@ -991,6 +1080,28 @@ export function AdminPanelModal({
                         freeDeliveryAbove: Math.max(0, Number(e.target.value) || 0),
                       })
                     }
+                    className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-min-order"
+                    className="mb-1 block text-xs font-medium text-[#4A4844]"
+                  >
+                    Min Order Amount (₹)
+                  </label>
+                  <input
+                    id="pay-min-order"
+                    type="number"
+                    min={0}
+                    value={configDraft.minOrderAmount}
+                    onChange={(e) =>
+                      setConfigDraft({
+                        ...configDraft,
+                        minOrderAmount: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    placeholder="0 (No minimum)"
                     className="w-full rounded-lg border border-[#D8D6CE] px-3.5 py-2.5 text-sm text-[#1A1918] tabular-nums focus:border-[#1A1918] focus:outline-none"
                   />
                 </div>
@@ -1067,9 +1178,40 @@ export function AdminPanelModal({
                 </div>
               </div>
 
+              {menuError && (
+                <div className="rounded-lg border border-[#F5C2B4] bg-[#FFF7F5] px-4 py-2.5 text-xs font-medium text-[#B93815]">
+                  {menuError}
+                </div>
+              )}
+
               {menuNotice && (
                 <div className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-4 py-2.5 text-xs font-medium text-[#166534]">
                   {menuNotice}
+                </div>
+              )}
+
+              {/* Quick Admin Menu Search */}
+              {!isEditingDish && menuItems.length > 0 && (
+                <div className="relative max-w-sm">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#9A968E]" />
+                  <input
+                    type="search"
+                    value={menuSearch}
+                    onChange={(e) => setMenuSearch(e.target.value)}
+                    placeholder="Filter menu items..."
+                    aria-label="Filter menu items in admin"
+                    className="min-h-[40px] w-full rounded-lg border border-[#D8D6CE] bg-white py-2 pr-9 pl-9 text-sm text-[#1A1918] placeholder:text-[#9A968E] focus:border-[#1A1918] focus:outline-none"
+                  />
+                  {menuSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMenuSearch('')}
+                      className="absolute top-1/2 right-2.5 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-[#63615C] hover:text-[#1A1918]"
+                      aria-label="Clear menu search"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1297,8 +1439,12 @@ export function AdminPanelModal({
                   <div className="p-8 text-center text-sm text-[#63615C]">
                     No items in your menu yet. Click Add Item to create your first dish.
                   </div>
+                ) : filteredAdminMenu.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-[#63615C]">
+                    No items matching &ldquo;{menuSearch}&rdquo;.
+                  </div>
                 ) : (
-                  menuItems.map((item) => {
+                  filteredAdminMenu.map((item) => {
                     const isAvailable = item.available !== false;
                     return (
                       <div
@@ -1381,52 +1527,153 @@ export function AdminPanelModal({
                 </p>
               </div>
 
-              {/* Logo Upload */}
-              <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-4">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E5E5E0] bg-white">
-                  {configDraft.logoDataUrl ? (
-                    <img
-                      src={configDraft.logoDataUrl}
-                      alt="Kitchen logo preview"
-                      className="h-full w-full object-cover"
+              {/* Kitchen Accepting Orders Toggle */}
+              <div className="space-y-3 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-[#1A1918]">Kitchen Order Status</p>
+                    <p className="mt-0.5 text-xs text-[#63615C]">
+                      Pause incoming orders anytime when your kitchen is closed or sold out.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={configDraft.isAcceptingOrders}
+                    onClick={() =>
+                      setConfigDraft((prev) => ({
+                        ...prev,
+                        isAcceptingOrders: !prev.isAcceptingOrders,
+                      }))
+                    }
+                    className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      configDraft.isAcceptingOrders
+                        ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]'
+                        : 'border-[#F5C2B4] bg-[#FFF7F5] text-[#B93815]'
+                    }`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        configDraft.isAcceptingOrders ? 'bg-[#15803D]' : 'bg-[#B93815]'
+                      }`}
                     />
-                  ) : (
-                    <span className="font-display text-lg font-semibold text-[#9A968E]">
-                      {(configDraft.kitchenName || 'R').slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
+                    {configDraft.isAcceptingOrders ? 'Open · Accepting Orders' : 'Closed · Paused'}
+                  </button>
                 </div>
 
-                <div className="flex-1 min-w-[200px]">
-                  <p className="text-sm font-semibold text-[#1A1918]">Kitchen Logo</p>
-                  <p className="mt-0.5 text-xs text-[#63615C]">
-                    Square PNG or JPG under 1.5 MB. Shown beside your kitchen name.
-                  </p>
-                  <div className="mt-2.5 flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => logoInputRef.current?.click()}
-                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#1A1918] bg-white px-3 py-1.5 text-xs font-medium text-[#1A1918] hover:bg-[#1A1918] hover:text-white whitespace-nowrap"
+                {!configDraft.isAcceptingOrders && (
+                  <div>
+                    <label
+                      htmlFor="brand-closed-notice"
+                      className="mb-1 block text-xs font-medium text-[#4A4844]"
                     >
-                      <ImagePlus className="h-3.5 w-3.5" />
-                      {configDraft.logoDataUrl ? 'Change Logo' : 'Upload Logo'}
-                    </button>
-                    {configDraft.logoDataUrl && (
+                      Closed Message Shown to Customers
+                    </label>
+                    <input
+                      id="brand-closed-notice"
+                      type="text"
+                      value={configDraft.closedNotice}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, closedNotice: e.target.value })
+                      }
+                      placeholder="Kitchen is currently closed for orders."
+                      className="w-full rounded-lg border border-[#D8D6CE] bg-white px-3.5 py-2 text-sm text-[#1A1918] focus:border-[#1A1918] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Logo & Custom Hero Photo Uploads */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="flex items-center gap-4 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-4">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E5E5E0] bg-white">
+                    {configDraft.logoDataUrl ? (
+                      <img
+                        src={configDraft.logoDataUrl}
+                        alt="Kitchen logo preview"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span className="font-display text-lg font-semibold text-[#9A968E]">
+                        {(configDraft.kitchenName || 'R').slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-[#1A1918]">Kitchen Logo</p>
+                    <p className="mt-0.5 text-xs text-[#63615C]">
+                      Shown beside your kitchen name.
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
-                        onClick={() => setConfigDraft({ ...configDraft, logoDataUrl: '' })}
-                        className="cursor-pointer text-xs font-medium text-[#B93815] hover:underline"
+                        onClick={() => logoInputRef.current?.click()}
+                        className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#1A1918] bg-white px-3 py-1.5 text-xs font-medium text-[#1A1918] hover:bg-[#1A1918] hover:text-white whitespace-nowrap"
                       >
-                        Remove logo
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        {configDraft.logoDataUrl ? 'Change' : 'Upload'}
                       </button>
-                    )}
-                    <input
-                      ref={logoInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleLogoUpload}
-                      className="hidden"
+                      {configDraft.logoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setConfigDraft({ ...configDraft, logoDataUrl: '' })}
+                          className="cursor-pointer text-xs font-medium text-[#B93815] hover:underline"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <input
+                        ref={logoInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleLogoUpload}
+                        className="hidden"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4 rounded-xl border border-[#E5E5E0] bg-[#F7F7F5] p-4">
+                  <div className="flex h-16 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E5E5E0] bg-white">
+                    <img
+                      src={configDraft.heroImageDataUrl || IMAGES.thali}
+                      alt="Hero banner preview"
+                      className="h-full w-full object-cover"
                     />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-[#1A1918]">Homepage Photo</p>
+                    <p className="mt-0.5 text-xs text-[#63615C]">
+                      Main kitchen hero photo.
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => heroImageInputRef.current?.click()}
+                        className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#1A1918] bg-white px-3 py-1.5 text-xs font-medium text-[#1A1918] hover:bg-[#1A1918] hover:text-white whitespace-nowrap"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        {configDraft.heroImageDataUrl ? 'Change' : 'Upload'}
+                      </button>
+                      {configDraft.heroImageDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setConfigDraft({ ...configDraft, heroImageDataUrl: '' })}
+                          className="cursor-pointer text-xs font-medium text-[#B93815] hover:underline"
+                        >
+                          Default
+                        </button>
+                      )}
+                      <input
+                        ref={heroImageInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleHeroImageUpload}
+                        className="hidden"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1621,13 +1868,14 @@ export function AdminPanelModal({
                         />
 
                         <input
-                          type="url"
+                          type="text"
+                          inputMode="url"
                           aria-label="Social profile URL"
                           value={link.url}
                           onChange={(e) =>
                             handleUpdateSocialLink(link.id, { url: e.target.value })
                           }
-                          placeholder="https://instagram.com/yourkitchen"
+                          placeholder="instagram.com/yourkitchen"
                           className="h-9 flex-1 rounded-lg border border-[#D8D6CE] bg-white px-3 text-xs text-[#1A1918] focus:border-[#1A1918] focus:outline-none"
                         />
 

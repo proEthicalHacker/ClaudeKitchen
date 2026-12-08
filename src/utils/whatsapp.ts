@@ -1,7 +1,5 @@
 import type { KitchenConfig, MenuItem } from '../data/menu';
 
-export type PaymentMethod = 'upi' | 'cod';
-
 export interface CartEntry {
   item: MenuItem;
   quantity: number;
@@ -19,9 +17,7 @@ export interface OrderSummaryPayload {
   subtotal: number;
   deliveryFee: number;
   total: number;
-  paymentMethod: PaymentMethod;
   upiRef: string;
-  upiPaidConfirmed: boolean;
   customer: CustomerDetails;
 }
 
@@ -72,22 +68,17 @@ export function buildWhatsAppOrderMessage(payload: OrderSummaryPayload): string 
   lines.push(
     payload.deliveryFee === 0 ? 'Delivery: FREE' : `Delivery: ₹${payload.deliveryFee}`,
   );
-  lines.push(`*Total Payable: ₹${payload.total}*`);
+  lines.push(`*Total Paid: ₹${payload.total}*`);
   lines.push('');
-
-  if (payload.paymentMethod === 'upi') {
-    lines.push('*Payment Mode:* Online Payment (QR / PhonePe / UPI)');
-    lines.push('*Payment Status:* Paid — Pending Screenshot Verification');
-    if (payload.upiRef.trim()) {
-      lines.push(`*UTR / Transaction No:* ${payload.upiRef.trim()}`);
-    }
-    lines.push('');
-    lines.push(
-      '📸 *Please share your payment screenshot here.* Your order will be confirmed only after payment screenshot verification.',
-    );
-  } else {
-    lines.push('*Payment Mode:* Cash on Delivery (COD)');
+  lines.push('*Payment Mode:* Online Payment (QR / PhonePe / UPI)');
+  lines.push('*Payment Status:* Paid — Pending Screenshot Verification');
+  if (payload.upiRef.trim()) {
+    lines.push(`*UTR / Transaction No:* ${payload.upiRef.trim()}`);
   }
+  lines.push('');
+  lines.push(
+    '📸 *Please share your payment screenshot here.* Your order will be confirmed only after payment screenshot verification.',
+  );
 
   return lines.join('\n');
 }

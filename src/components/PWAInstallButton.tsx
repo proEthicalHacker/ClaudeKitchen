@@ -17,11 +17,16 @@ export function PWAInstallButton({
 
   useEffect(() => {
     if (!showGuide) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowGuide(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [showGuide]);
 
   // Hide install triggers when already running as an installed standalone Android/iOS app
@@ -76,7 +81,7 @@ export function PWAInstallButton({
             if (e.target === e.currentTarget) setShowGuide(false);
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-t-2xl border border-[#E5E5E0] bg-white shadow-2xl sm:rounded-2xl">
+          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[#E5E5E0] bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:rounded-2xl sm:pb-0">
             <div className="flex items-center justify-between border-b border-[#E5E5E0] px-6 py-4">
               <div className="flex items-center gap-3">
                 <img
